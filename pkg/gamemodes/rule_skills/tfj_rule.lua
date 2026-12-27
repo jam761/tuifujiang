@@ -1,0 +1,126 @@
+-- SPDX-License-Identifier: GPL-3.0-or-later
+
+-- 推副将专属规则技能（严禁添加 global = true，仅通过 GameMode.rule 字段挂载）
+local rule = fk.CreateSkill {
+  name = "#tfj__rule&",
+}
+
+local tfj = require "packages.tuifujiang.pkg.gamemodes.tfj_util"
+
+-- 1. 1 号位首个行动回合的摸牌阶段额定摸牌数量 -1
+rule:addEffect(fk.DrawNCards, {
+  priority = 0.001,
+  can_refresh = function(self, event, target, player, data)
+    return target == player and player.seat == 1 and player:getMark("_tfj_first_turn_draw-noclear") == 0
+  end,
+  on_refresh = function(self, event, target, player, data)
+    local room = player.room
+    local turnEvents = room.logic.event_recorder[GameEvent.Turn] or Util.DummyTable
+    if #turnEvents == 1 then
+      room:setPlayerMark(player, "_tfj_first_turn_draw-noclear", 1)
+      data.n = math.max(0, data.n - 1)
+    end
+  end,
+})
+
+-- 2. 开局首发触发“亮将后/登场时”时机 + 4 号位起始手牌数量 +1
+rule:addEffect(fk.DrawInitialCards, {
+  priority = 0.001,
+  can_refresh = function(self, event, target, player, data)
+    return target == player and #(player.room.logic.event_recorder[GameEvent.Turn] or Util.DummyTable) == 0
+  end,
+  on_refresh = function(self, event, target, player, data)
+    player.room.logic:trigger(tfj.AfterGeneralDebut, player, { who = player, is_swap = false })
+    if player.seat == 4 then
+      data.num = data.num + 1
+    end
+  end,
+})
+
+-- 3. 阵亡发生时实时累加本阵营阵亡数并更新左上角计分牌
+rule:addEffect(fk.BeforeGameOverJudge, {
+  priority = 10,
+  can_refresh = function(self, event, target, player, data)
+    return target == player
+  end,
+  on_refresh = function(self, event, target, player, data)
+    local room = player.room
+    local team = tfj.getTeam(player)
+    local key = "tfj_deaths_" .. team
+    room:setTag(key, (room:getTag(key) or 0) + 1)
+    tfj.updateBanners(room)
+  end,
+})
+
+-- 4. 阵亡清理、自身回合立即终止与换将调度（含队友压底借命）
+rule:addEffect(fk.BuryVictim, {
+  can_refresh = function(self, event, target, player, data)
+    return target == player
+  end,
+  on_refresh = function(self, event, target, player, data)
+    local room = player.room
+    room:setTag("SkipGameRule", true)
+
+    local team = tfj.getTeam(player)
+    if tfj.getTeamAvailableReserveCount(room, team) <= 0 then
+      return
+    end
+
+    -- 预先锁定 1 个待换将名额，防止同一事件连杀多人时误判仍可换将
+    local pendingKey = "tfj_pending_swaps_" .. team
+    room:setTag(pendingKey, (room:getTag(pendingKey) or 0) + 1)
+
+    player:bury()
+    if player.rest > 0 then
+      return
+    end
+
+    local current = room.logic:getCurrentEvent()
+    local isOwnTurn = (room.current == player)
+
+    if isOwnTurn then
+      -- 规则 4.4：于自身回合内阵亡，当前回合立即终止，清理收尾时换将摸 4 牌后轮到下一号位
+      local turnEvent = current:findParent(GameEvent.Turn, true)
+      if turnEvent then
+        turnEvent:addCleaner(function()
+          tfj.doSwap(player, event)
+        end)
+        turnEvent:shutdown()
+        return
+      end
+      current:addCleaner(function()
+        tfj.doSwap(player, event)
+      end)
+      return
+    end
+
+    -- 于他人回合内阵亡：待当前伤害 / 失去体力 / 死亡结算收尾时执行换将
+    local lastEvent = nil
+    if data and data.damage then
+      lastEvent = current:findParent(GameEvent.Damage, true)
+    else
+      lastEvent = current:findParent(GameEvent.LoseHp, true)
+    end
+    if not lastEvent then
+      local deathEvent = current:findParent(GameEvent.Death, true)
+      lastEvent = deathEvent and deathEvent.parent or current
+    end
+    if lastEvent == nil then
+      lastEvent = current
+      if lastEvent.parent then
+        repeat
+          if table.contains({ GameEvent.Round, GameEvent.Turn, GameEvent.Phase }, lastEvent.parent.event) then
+            break
+          end
+          lastEvent = lastEvent.parent
+        until not lastEvent.parent
+      end
+    end
+
+    lastEvent:addCleaner(function()
+      tfj.doSwap(player, event)
+    end)
+  end,
+})
+
+return rule
