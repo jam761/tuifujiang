@@ -8,6 +8,10 @@ local tfj_dup = {}
 local DUP_PREFIX = "tfj_dup__"
 local HIDDEN_DUP_PREFIX = "#tfj_dup__"
 
+-- 重入保护：防止 Engine:addSkill 在写入 Fk.skills 前读取 self.skills[skill.name] 再次触发 __index 造成栈溢出
+local creating_bases = {}
+local creating_keys = {}
+
 ---@param name string
 ---@return string
 function tfj_dup.toDupName(name)
@@ -70,6 +74,9 @@ function tfj_dup.ensureDupSkill(base_name)
     return nil
   end
   local dup_name = tfj_dup.toDupName(base_name)
+  if creating_bases[base_name] or creating_keys[dup_name] then
+    return rawget(Fk.skills, dup_name)
+  end
   local existing = rawget(Fk.skills, dup_name)
   if existing then
     return existing
@@ -81,108 +88,138 @@ function tfj_dup.ensureDupSkill(base_name)
     return nil
   end
 
-  -- 1. 先注册翻译表，确保后续 createSkill() 内部生成子效果时继承正确译名
-  local base_tr = Fk:translate(base_name, "zh_CN")
-  local tr_table = {
-    [dup_name] = base_tr .. "(副)",
-    [":" .. dup_name] = Fk:translate(":" .. base_name, "zh_CN"),
-  }
-  local yang_key = ":" .. base_name .. "_yang"
-  local yin_key = ":" .. base_name .. "_yin"
-  local yang_tr = Fk:translate(yang_key, "zh_CN")
-  local yin_tr = Fk:translate(yin_key, "zh_CN")
-  if yang_tr ~= yang_key then
-    tr_table[":" .. dup_name .. "_yang"] = yang_tr
-  end
-  if yin_tr ~= yin_key then
-    tr_table[":" .. dup_name .. "_yin"] = yin_tr
-  end
-  Fk:loadTranslationTable(tr_table)
+  local locked_keys = { dup_name }
+  creating_bases[base_name] = true
+  creating_keys[dup_name] = true
 
-  -- 2. 基于原 SkillSkeleton 克隆完整骨架
-  local dup_skel = fk.CreateSkill {
-    name = dup_name,
-    tags = shallowCopyArray(orig_skel.tags),
-    attached_equip = orig_skel.attached_equip,
-    attached_kingdom = shallowCopyArray(orig_skel.attached_kingdom),
-    attached_skill_name = orig_skel.attached_skill_name,
-    derived_piles = type(orig_skel.derived_piles) == "table" and shallowCopyArray(orig_skel.derived_piles) or orig_skel.derived_piles,
-    mode_skill = orig_skel.mode_skill,
-    extra = shallowCopyTable(orig_skel.extra or {}),
-    related_skills = shallowCopyArray(orig_skel.related_skills),
-    add_skills = shallowCopyArray(orig_skel.add_skills),
-    mute = orig_skel.mute,
-    no_indicate = orig_skel.no_indicate,
-    anim_type = orig_skel.anim_type,
-    audio_index = type(orig_skel.audio_index) == "table" and shallowCopyTable(orig_skel.audio_index) or orig_skel.audio_index,
-    dynamic_name = orig_skel.dynamicName,
-    dynamic_desc = orig_skel.dynamicDesc,
-    max_branches_use_time = type(orig_skel.max_branches_use_time) == "table"
-      and shallowCopyTable(orig_skel.max_branches_use_time)
-      or orig_skel.max_branches_use_time,
-  }
-
-  dup_skel.max_use_time = shallowCopyTable(orig_skel.max_use_time or {})
-  dup_skel.on_acquire = orig_skel.on_acquire
-  dup_skel.on_lose = orig_skel.on_lose
-
-  -- 拷贝所有效果 spec（浅拷贝 data/attr 避免互相污染）
-  dup_skel.effect_spec_list = {}
-  for _, spec in ipairs(orig_skel.effect_spec_list or {}) do
-    local k, attr, data = spec[1], spec[2], spec[3]
-    table.insert(dup_skel.effect_spec_list, {
-      k,
-      shallowCopyTable(attr),
-      shallowCopyTable(data),
-    })
+  local function lockSkillTree(sk)
+    if not sk then return end
+    if sk.name and not creating_keys[sk.name] then
+      creating_keys[sk.name] = true
+      table.insert(locked_keys, sk.name)
+    end
+    for _, sub in ipairs(sk.related_skills or {}) do
+      lockSkillTree(sub)
+    end
   end
 
-  -- 拷贝辅助主动技 spec，名称同样加镜像前缀
-  dup_skel.aux_spec_list = {}
-  for _, spec in ipairs(orig_skel.aux_spec_list or {}) do
-    local aux_name, attr, data = spec[1], spec[2], spec[3]
-    table.insert(dup_skel.aux_spec_list, {
-      tfj_dup.toDupName(aux_name),
-      shallowCopyTable(attr),
-      shallowCopyTable(data),
-    })
-  end
+  local ok, res = xpcall(function()
+    -- 1. 先注册翻译表，确保后续 createSkill() 内部生成子效果时继承正确译名
+    local base_tr = Fk:translate(base_name, "zh_CN")
+    local tr_table = {
+      [dup_name] = base_tr .. "(副)",
+      [":" .. dup_name] = Fk:translate(":" .. base_name, "zh_CN"),
+    }
+    local yang_key = ":" .. base_name .. "_yang"
+    local yin_key = ":" .. base_name .. "_yin"
+    local yang_tr = Fk:translate(yang_key, "zh_CN")
+    local yin_tr = Fk:translate(yin_key, "zh_CN")
+    if yang_tr ~= yang_key then
+      tr_table[":" .. dup_name .. "_yang"] = yang_tr
+    end
+    if yin_tr ~= yin_key then
+      tr_table[":" .. dup_name .. "_yin"] = yin_tr
+    end
+    Fk:loadTranslationTable(tr_table)
 
-  -- 拷贝 AI 策略（更新 skill_name 为镜像名）
-  if type(orig_skel.ai_strategies) == "table" then
-    for klass, list in pairs(orig_skel.ai_strategies) do
-      if type(list) == "table" then
-        dup_skel.ai_strategies[klass] = {}
-        for _, st in ipairs(list) do
-          local st_copy = shallowCopyTable(st)
-          if type(st_copy) == "table" then
-            st_copy.skill_name = dup_name
+    -- 2. 基于原 SkillSkeleton 克隆完整骨架
+    local dup_skel = fk.CreateSkill {
+      name = dup_name,
+      tags = shallowCopyArray(orig_skel.tags),
+      attached_equip = orig_skel.attached_equip,
+      attached_kingdom = shallowCopyArray(orig_skel.attached_kingdom),
+      attached_skill_name = orig_skel.attached_skill_name,
+      derived_piles = type(orig_skel.derived_piles) == "table" and shallowCopyArray(orig_skel.derived_piles) or orig_skel.derived_piles,
+      mode_skill = orig_skel.mode_skill,
+      extra = shallowCopyTable(orig_skel.extra or {}),
+      related_skills = shallowCopyArray(orig_skel.related_skills),
+      add_skills = shallowCopyArray(orig_skel.add_skills),
+      mute = orig_skel.mute,
+      no_indicate = orig_skel.no_indicate,
+      anim_type = orig_skel.anim_type,
+      audio_index = type(orig_skel.audio_index) == "table" and shallowCopyTable(orig_skel.audio_index) or orig_skel.audio_index,
+      dynamic_name = orig_skel.dynamicName,
+      dynamic_desc = orig_skel.dynamicDesc,
+      max_branches_use_time = type(orig_skel.max_branches_use_time) == "table"
+        and shallowCopyTable(orig_skel.max_branches_use_time)
+        or orig_skel.max_branches_use_time,
+    }
+
+    dup_skel.max_use_time = shallowCopyTable(orig_skel.max_use_time or {})
+    dup_skel.on_acquire = orig_skel.on_acquire
+    dup_skel.on_lose = orig_skel.on_lose
+
+    -- 拷贝所有效果 spec（浅拷贝 data/attr 避免互相污染）
+    dup_skel.effect_spec_list = {}
+    for _, spec in ipairs(orig_skel.effect_spec_list or {}) do
+      local k, attr, data = spec[1], spec[2], spec[3]
+      table.insert(dup_skel.effect_spec_list, {
+        k,
+        shallowCopyTable(attr),
+        shallowCopyTable(data),
+      })
+    end
+
+    -- 拷贝辅助主动技 spec，名称同样加镜像前缀
+    dup_skel.aux_spec_list = {}
+    for _, spec in ipairs(orig_skel.aux_spec_list or {}) do
+      local aux_name, attr, data = spec[1], spec[2], spec[3]
+      table.insert(dup_skel.aux_spec_list, {
+        tfj_dup.toDupName(aux_name),
+        shallowCopyTable(attr),
+        shallowCopyTable(data),
+      })
+    end
+
+    -- 拷贝 AI 策略（更新 skill_name 为镜像名）
+    if type(orig_skel.ai_strategies) == "table" then
+      for klass, list in pairs(orig_skel.ai_strategies) do
+        if type(list) == "table" then
+          dup_skel.ai_strategies[klass] = {}
+          for _, st in ipairs(list) do
+            local st_copy = shallowCopyTable(st)
+            if type(st_copy) == "table" then
+              st_copy.skill_name = dup_name
+            end
+            table.insert(dup_skel.ai_strategies[klass], st_copy)
           end
-          table.insert(dup_skel.ai_strategies[klass], st_copy)
         end
       end
     end
-  end
 
-  -- 3. 注册骨架并实例化技能进 Fk
-  rawset(Fk.skill_skels, dup_name, dup_skel)
-  local main_sk = dup_skel:createSkill()
-  local pkg = orig_sk and orig_sk.package or nil
-  main_sk.package = pkg
-  for _, sub in ipairs(main_sk.related_skills or {}) do
-    sub.package = pkg
-  end
-  Fk:addSkill(main_sk)
-
-  -- 注册辅助主动技
-  if dup_skel.createAuxSkills then
-    for _, aux_sk in ipairs(dup_skel:createAuxSkills()) do
-      aux_sk.package = pkg
-      Fk:addSkill(aux_sk)
+    -- 3. 注册骨架并实例化技能进 Fk
+    rawset(Fk.skill_skels, dup_name, dup_skel)
+    local main_sk = dup_skel:createSkill()
+    local pkg = orig_sk and orig_sk.package or nil
+    main_sk.package = pkg
+    for _, sub in ipairs(main_sk.related_skills or {}) do
+      sub.package = pkg
     end
+    lockSkillTree(main_sk)
+    Fk:addSkill(main_sk)
+
+    -- 注册辅助主动技
+    if dup_skel.createAuxSkills then
+      for _, aux_sk in ipairs(dup_skel:createAuxSkills()) do
+        aux_sk.package = pkg
+        lockSkillTree(aux_sk)
+        Fk:addSkill(aux_sk)
+      end
+    end
+
+    return main_sk
+  end, debug.traceback)
+
+  -- finally：务必清理本次登记的重入锁
+  creating_bases[base_name] = nil
+  for _, k in ipairs(locked_keys) do
+    creating_keys[k] = nil
   end
 
-  return main_sk
+  if not ok then
+    error(res, 0)
+  end
+  return res
 end
 
 -- 为 Fk.skills / Fk.skill_skels 挂载双端懒加载元表，幂等防重复包装
@@ -197,8 +234,14 @@ function tfj_dup.installLazyMetatables()
     local new_mt = shallowCopyTable(old_mt or {})
     new_mt._tfj_dup_wrapped = true
     new_mt.__index = function(t, k)
+      if creating_keys[k] then
+        return rawget(t, k)
+      end
       local base = tfj_dup.fromDupName(k)
       if base then
+        if creating_bases[base] then
+          return rawget(t, k)
+        end
         tfj_dup.ensureDupSkill(base)
         return rawget(t, k)
       end

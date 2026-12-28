@@ -151,7 +151,7 @@ function tfj.updateBanners(room)
           players = { p.id },
         })
       else
-        room:setBanner(key, nil)
+        room:setBanner(key, 0)
       end
     end
   end
@@ -197,10 +197,14 @@ function tfj.applyMainAndDeputy(room, player, mainName, deputyName, isInitial)
     end
     for _, sn in ipairs(player.tag["tfj_deputy_base_skills"] or {}) do
       resetSet[sn] = true
-      resetSet[tfj_dup.toDupName(sn)] = true
+      local dupSn = tfj_dup.toDupName(sn)
+      if rawget(Fk.skills, dupSn) ~= nil or (player.skillUsedHistory and player.skillUsedHistory[dupSn] ~= nil) then
+        resetSet[dupSn] = true
+      end
     end
     for sn, _ in pairs(resetSet) do
-      player:setSkillUseHistory(sn, 0)
+      -- 只传技能名（num/scope 均留空）才会清空全部 4 个时段与分支历史并同步客户端
+      player:setSkillUseHistory(sn)
     end
     player:setSkillUseHistory("")
     player:setCardUseHistory("")
@@ -249,10 +253,14 @@ function tfj.applyMainAndDeputy(room, player, mainName, deputyName, isInitial)
 
   if not isInitial then
     if player.dead then
-      room:revivePlayer(player, true, "tfj_swap")
+      room:revivePlayer(player, false, "tfj_swap")
       table.sort(room.alive_players, function(a, b)
         return a.seat < b.seat
       end)
+    end
+    if player.phase ~= Player.NotActive then
+      player.phase = Player.NotActive
+      room:broadcastProperty(player, "phase")
     end
     -- revivePlayer 会将 hp 设回 maxHp，这里严格按主将面板值再次同步
     player.maxHp = maxHp
@@ -324,28 +332,29 @@ function tfj.drawInitialCards(room, player, n)
     end
   end
 
-  -- 注意：room:getNCards(n) 会从 draw_pile 头部弹出 n 张牌
   local cardIds = room:getNCards(n)
   player:addCards(Player.Hand, cardIds)
   for _, id in ipairs(cardIds) do
     Fk:filterCard(id, player)
   end
 
-  local moveInfo = {}
+  local move_to_notify = {
+    moveInfo = {},
+    to = player,
+    toArea = Card.PlayerHand,
+    moveReason = fk.ReasonDraw,
+    skillName = "tfj_swap",
+  }
   for _, id in ipairs(cardIds) do
-    table.insert(moveInfo, { cardId = id, fromArea = Card.DrawPile })
+    table.insert(move_to_notify.moveInfo, {
+      cardId = id,
+      fromArea = room:getCardArea(id),
+    })
   end
-  room:notifyMoveCards(nil, {
-    {
-      moveInfo = moveInfo,
-      to = player,
-      toArea = Card.PlayerHand,
-      moveReason = fk.ReasonJustMove,
-      skillName = "tfj_swap",
-    },
-  })
+  room:notifyMoveCards(nil, { move_to_notify })
 
   for _, id in ipairs(cardIds) do
+    table.removeOne(room.draw_pile, id)
     room:setCardArea(id, Card.PlayerHand, player.id)
   end
   room:syncDrawPile()

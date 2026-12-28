@@ -79,13 +79,13 @@ rule:addEffect(fk.BuryVictim, {
     local isOwnTurn = (room.current == player)
 
     if isOwnTurn then
-      -- 规则 4.4：于自身回合内阵亡，当前回合立即终止，清理收尾时换将摸 4 牌后轮到下一号位
+      -- 对齐老血战 hx__3v3_rule.lua：不调用 turnEvent:shutdown()，让当前事件自然结算完毕；
+      -- 期间保持 player.dead == true，Turn:main() 会自动终止剩余阶段并在 Turn 清理时执行换将摸 4 牌
       local turnEvent = current:findParent(GameEvent.Turn, true)
       if turnEvent then
         turnEvent:addCleaner(function()
           tfj.doSwap(player, event)
         end)
-        turnEvent:shutdown()
         return
       end
       current:addCleaner(function()

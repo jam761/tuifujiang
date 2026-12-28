@@ -128,6 +128,7 @@ Util = {
 General = { Male = 1, Female = 2, Bigender = 3, Agender = 4 }
 Player = {
   Hand = 1, Equip = 2, Judge = 3, Special = 4,
+  NotActive = 8, PhaseNone = 9,
   WeaponSlot = "WeaponSlot", ArmorSlot = "ArmorSlot",
   OffensiveRideSlot = "OffensiveRideSlot", DefensiveRideSlot = "DefensiveRideSlot",
   TreasureSlot = "TreasureSlot", JudgeSlot = "JudgeSlot",
@@ -281,6 +282,7 @@ Fk = {
   qml_marks = {},
   game_modes = {},
   ReasonJustMove = 1,
+  ReasonDraw = 2,
   GameStart = "GameStart",
   GamePrepared = "GamePrepared",
   DrawNCards = "DrawNCards",
@@ -300,9 +302,11 @@ function Fk:translate(k, lang)
   return (t and t[k]) or k
 end
 function Fk:addSkill(sk)
+  -- 还原真实 lua/core/engine.lua:37：写入前先读取 self.skills[sk.name]，验证元表重入锁不会栈溢出
+  local _ = self.skills[sk.name]
   self.skills[sk.name] = sk
   for _, sub in ipairs(sk.related_skills or {}) do
-    self.skills[sub.name] = sub
+    self:addSkill(sub)
   end
 end
 function Fk:addQmlMark(spec)
@@ -355,6 +359,7 @@ fk = {
   GameStart = "GameStart",
   GamePrepared = "GamePrepared",
   ReasonJustMove = 1,
+  ReasonDraw = 2,
 }
 
 -- 将 packages.tuifujiang.* 映射到当前工作目录
@@ -379,6 +384,7 @@ end
 regSkill("yiji", "遗计")
 regSkill("#yiji_sub", "遗计隐藏")
 regSkill("jianxiong", "奸雄")
+regSkill("lazy_client_test", "客户端懒加载测试")
 regSkill("lord_skill", "护驾", { Skill.Lord })
 regSkill("start_boom", "开局爆发", {}, fk.GameStart)
 
@@ -441,6 +447,7 @@ local function makePlayer(id)
     id = id,
     role = "",
     seat = 0,
+    phase = Player.NotActive,
     general = "",
     deputyGeneral = "",
     gender = 0,
@@ -468,12 +475,17 @@ local function makePlayer(id)
       return false
     end,
     addCards = function(self, _, ids) table.insertTable(self.hand, ids) end,
-    setSkillUseHistory = function(self, sn, num)
-      if sn == "" then
-        self.skillUsedHistory = {}
-      else
-        self.skillUsedHistory[sn] = num or 0
+    setSkillUseHistory = function(self, sn, num, scope)
+      if num == nil and scope == nil then
+        if sn == "" or sn == nil then
+          self.skillUsedHistory = {}
+        else
+          self.skillUsedHistory[sn] = nil
+        end
+        return
       end
+      assert(scope, "scope is required when num is provided")
+      self.skillUsedHistory[sn] = num or 0
     end,
     setCardUseHistory = function() end,
     bury = function(self)
@@ -521,7 +533,16 @@ RoomInstance = {
   getTag = function(self, k) return self.tags[k] end,
   setTag = function(self, k, v) self.tags[k] = v end,
   getBanner = function(self, k) return self.banners[k] end,
-  setBanner = function(self, k, v) self.banners[k] = v end,
+  setBanner = function(self, k, v)
+    if string.sub(k, 1, 1) == "@" then
+      assert(v ~= nil, "Banner '" .. k .. "' MUST NOT be cleared with nil; use 0 instead!")
+    end
+    if v == 0 then
+      self.banners[k] = nil
+    else
+      self.banners[k] = v
+    end
+  end,
   shuffleTable = function(_, t) end, -- 固定顺序便于确定性断言
   arrangeSeats = function(self, list)
     self.players = list
@@ -545,9 +566,11 @@ RoomInstance = {
     end
   end,
   getNCards = function(self, n)
-    local r = {}
-    for _ = 1, n do table.insert(r, table.remove(self.draw_pile, 1)) end
-    return r
+    -- 还原真实 ltk/server/room.lua:326：仅 slice，不移除 draw_pile 元素
+    return table.slice(self.draw_pile, 1, n + 1)
+  end,
+  getCardArea = function(self, id)
+    return Card.DrawPile
   end,
   shuffleDrawPile = function() end,
   notifyMoveCards = function() end,
@@ -671,6 +694,12 @@ assert(pTest:hasSkill("#yiji_sub") and pTest:hasSkill("#tfj_dup__yiji_sub"),
 assert(Fk.skills["#tfj_dup__yiji_sub"].visible == false, "Hidden dup skill must stay invisible!")
 assert(Fk:translate("tfj_dup__yiji", "zh_CN") == "遗计(副)", "Dup skill translation mismatch!")
 
+-- 模拟客户端首次读取未注册的镜像技能（验证 Engine:addSkill 先读后写时重入保护生效、不发生 C stack overflow）
+assert(rawget(Fk.skills, "tfj_dup__lazy_client_test") == nil)
+local lazySk = Fk.skills["tfj_dup__lazy_client_test"]
+assert(lazySk ~= nil and lazySk.name == "tfj_dup__lazy_client_test",
+  "Client lazy-loading dup skill via __index must succeed without stack overflow!")
+
 -- 中途动态获技重定向（副将原名持有 jianxiong，主将中途获技 jianxiong）
 pTest.tag["tfj_deputy"] = "gen_3"
 pTest.tag["tfj_deputy_base_skills"] = tfj.extractDeputyBaseSkills("gen_3")
@@ -737,10 +766,23 @@ local function killOne(victim, isOwnTurn)
   return "", turnEv
 end
 
--- 第 1 杀（自身回合内死亡 -> 回合必须 shutdown，换上 gen_5，副将次数清零）
+-- 第 1 杀（自身回合内死亡 -> 对齐老血战，不调用 shutdown()，通过 turnEvent cleaner 换上 gen_5，摸 4 张不重复且牌堆严格减 4）
+local pileBeforeSwap = #RoomInstance.draw_pile
 local w1, turn1 = killOne(p1, true)
-assert(w1 == "" and turn1.shutdown_called == true, "Own-turn death must shutdown current turn!")
+assert(w1 == "" and turn1.shutdown_called == false, "Own-turn death should NOT call turnEvent:shutdown() (align bloodybattle)!")
 assert(p1.general == "gen_5" and p1.dead == false and p1.skillUsedHistory["jianxiong"] == nil)
+assert(#p1.hand == 4, "Swapped general must draw 4 initial cards!")
+assert(#RoomInstance.draw_pile == pileBeforeSwap - 4,
+  "draw_pile must shrink by 4 after swap draw! Expected " .. (pileBeforeSwap - 4) .. ", got " .. #RoomInstance.draw_pile)
+for _, cid in ipairs(p1.hand) do
+  assert(not table.contains(RoomInstance.draw_pile, cid),
+    "Drawn card id " .. tostring(cid) .. " MUST be removed from RoomInstance.draw_pile!")
+end
+local nextDraw = RoomInstance:getNCards(2)
+for _, cid in ipairs(nextDraw) do
+  assert(not table.contains(p1.hand, cid),
+    "Subsequent draw must NOT return duplicate card id " .. tostring(cid) .. "!")
+end
 
 -- 第 2 杀 -> 换上 gen_6
 local w2 = killOne(p1, false)
@@ -750,8 +792,13 @@ assert(w2 == "" and p1.general == "gen_6")
 local w3 = killOne(p1, false)
 assert(w3 == "" and p1.general == "gen_8", "Must borrow teammate's BOTTOM reserve (gen_8)!")
 assert(#p3.tag["tfj_reserve"] == 1 and p3.tag["tfj_reserve"][1] == "gen_7")
+-- 断言备选为空时清理私有 Banner 传 0 而非 nil（已在 setBanner Mock 中断言）
+p3.tag["tfj_reserve"] = {}
+tfj.updateBanners(RoomInstance)
+assert(RoomInstance:getBanner("@[private]&tfj_rsv_3") == nil)
 
 -- AOE 双死并发验证：此时冷方只剩 1 张备选（p3 的 gen_7）
+p3.tag["tfj_reserve"] = { "gen_7" }
 p1.dead = true
 p3.dead = true
 RoomInstance.current = RoomInstance.players[2]
@@ -767,5 +814,5 @@ local w5 = mode:getWinner(p3)
 assert(type(w5) == "table" and #w5 == 2 and w5[1].role:startsWith("warm"),
   "5th death (AOE double-kill) must immediately declare warm team winner!")
 
-print("[PASS] 7/7 Swap, own-turn shutdown, deputy refresh, borrow bottom, AOE double-kill & 5th-kill win verified.")
+print("[PASS] 7/7 Swap, own-turn cleaner, draw_pile deduction, banner=0, deputy refresh, borrow bottom, AOE double-kill & 5th-kill win verified.")
 print("ALL_STAGE2_TESTS_PASSED")
