@@ -297,8 +297,8 @@ local tfj_getLogic = function()
       return
     end
 
-    -- 初始化本局三维胜率统计跟踪器（记录抽入传牌池的全部武将）
-    tfj_stats.initMatch(room, table.slice(poolAll, 1, totalNeed + 1))
+    -- 初始化本局三维胜率统计跟踪器（记录抽入传牌池的全部武将与候选将池规模）
+    tfj_stats.initMatch(room, table.slice(poolAll, 1, totalNeed + 1), #poolAll)
 
     -- 初始 n 包，每包 packSize 张（默认 4 张）
     local packs = {}
@@ -365,11 +365,13 @@ local tfj_getLogic = function()
     reqPush:ask()
 
     local assignedDeputy = {}
+    local pushedOutByIdx = {}
     for i = 1, n do
       local p = room.players[i]
       local nextIdx = (i % n) + 1
       local dep = pickValidSingle(kept[i], reqPush:getResult(p), kept[i][#kept[i]])
       assignedDeputy[nextIdx] = dep
+      pushedOutByIdx[i] = dep
       table.removeOne(kept[i], dep)
     end
 
@@ -545,11 +547,18 @@ local tfj_getLogic = function()
       local firstMain = starterByIdx[i]
       local dep = assignedDeputy[i]
 
+      local screenName = (p._splayer and type(p._splayer.getScreenName) == "function")
+        and p._splayer:getScreenName() or tostring(p.id)
       table.insert(selectionRecords, {
+        seat = p.seat > 0 and p.seat or i,
+        pid = p.id,
+        screen_name = screenName,
+        role = p.role,
         team = tfj.getTeam(p),
         first_main = firstMain,
         reserves = keptReservesByIdx[i] or {},
         deputy = dep,
+        pushed_deputy_out = pushedOutByIdx[i] or "",
       })
 
       p.tag = p.tag or {}

@@ -224,16 +224,33 @@ local function deepCopy(v)
 end
 
 local fakeDb = {}
+local fakePlayerDb = {}
 local function makeRoom(settings, ids, startTs, nowTs, hasAsio)
   local ps = {}
   for _, id in ipairs(ids) do
+    local pid = id
     table.insert(ps, {
-      id = id, _splayer = { id = id }, role = "", seat = 0, phase = Player.NotActive,
+      id = pid,
+      _splayer = {
+        id = pid,
+        getScreenName = function() return "P" .. tostring(pid) end,
+        getGlobalSaveState = hasAsio == false and nil or function() end,
+        saveGlobalState = hasAsio == false and nil or function() end,
+      },
+      role = "", seat = 0, phase = Player.NotActive,
       general = "", deputyGeneral = "", gender = 1, kingdom = "wei", maxHp = 4, hp = 4, shield = 0,
       dead = false, surrendered = false, rest = 0, tag = {}, mark = {}, player_skills = {},
       skillUsedHistory = {}, hand = {}, hasSkill = function() return false end,
       addCards = function() end, setSkillUseHistory = function() end, setCardUseHistory = function() end,
       bury = function() end, reset = function() end,
+      getGlobalSaveState = function(self, k)
+        fakePlayerDb[self.id] = fakePlayerDb[self.id] or {}
+        return deepCopy(fakePlayerDb[self.id][k] or {})
+      end,
+      saveGlobalState = function(self, k, v)
+        fakePlayerDb[self.id] = fakePlayerDb[self.id] or {}
+        fakePlayerDb[self.id][k] = deepCopy(v)
+      end,
       isFriend = function(self, o) return mode:friendEnemyJudge(self, o) end,
       getEnemies = function(self) return table.filter(RoomInstance.players, function(o) return not mode:friendEnemyJudge(self, o) end) end,
     })
@@ -283,21 +300,27 @@ Request = {
   end,
 }
 
--- 测试 2：4 真人 + >=60s + 王者之战推荐池 -> 仅在果酱服默认开启写入 human/official
+-- 测试 2：4 真人 + >=60s + 王者之战推荐池 -> 仅在果酱服默认开启写入 Schema v2 三层存档
 ServerConfig = { description = "果酱的3v3血战服", motd = "qq群：206755775" }
 assert(tfj_stats.isHomeServer() == true)
 fakeDb = {}
+fakePlayerDb = {}
 RoomInstance = makeRoom({}, { 1, 2, 3, 4 }, 1000, 1120, true)
 local lg = mode.logic():new(RoomInstance)
 RoomInstance.logic = lg
 lg:assignRoles(); lg:adjustSeats(); lg:chooseGenerals()
 
--- 模拟冷方 1 号位实际换将登场 1 名备选将
+-- 模拟冷方 1 号位实际换将登场 1 名备选将（借命=true），冷方 1 号位终局存活
 local p1 = RoomInstance.players[1]
 local p1Rsv = p1.tag["tfj_reserve"]
 local debutSwapGen = p1Rsv[1]
 local neverDebutGen = p1Rsv[2]
-tfj_stats.recordMainDebut(RoomInstance, "cool", debutSwapGen)
+tfj_stats.recordSeatDeath(RoomInstance, 1)
+tfj_stats.recordMainDebut(RoomInstance, "cool", debutSwapGen, 1, true)
+p1.general = debutSwapGen
+p1.dead = false
+RoomInstance:setTag("tfj_deaths_cool", 1)
+RoomInstance:setTag("tfj_deaths_warm", 5)
 
 -- 通过规则技能触发 GameFinished（冷方胜）
 local winCool = { RoomInstance.players[1], RoomInstance.players[3] }
@@ -305,8 +328,10 @@ assert(effGameFinished.can_refresh(nil, fk.GameFinished, nil, p1, { players = wi
 effGameFinished.on_refresh(nil, fk.GameFinished, nil, p1, { players = winCool })
 
 local humanState = fakeDb[tfj_stats.HUMAN_BUCKET]
-assert(humanState and humanState.pools.official.matches == 1)
+assert(humanState and humanState.schema_version == 2 and humanState.pools.official.matches == 1)
 assert(humanState.pools.official.cool_wins == 1 and humanState.pools.official.warm_wins == 0)
+assert(humanState.pools.official.total_duration == 120 and humanState.pools.official.min_duration == 120 and humanState.pools.official.max_duration == 120)
+assert(humanState.pools.official.seat_stats["1"].wins == 1 and humanState.pools.official.seat_stats["1"].deaths == 1 and humanState.pools.official.seat_stats["1"].borrows == 1)
 local gens = humanState.pools.official.generals
 local appearSum, keptSum, pushSum, debutSum, mainWinSum, depBindSum, depWinSum = 0, 0, 0, 0, 0, 0, 0
 for _, g in pairs(gens) do
@@ -322,9 +347,22 @@ assert(appearSum == 16 and keptSum == 12 and pushSum == 4 and depBindSum == 4)
 assert(debutSum == 5, "Only 4 starters + 1 swapped general should count as main_debut! got " .. debutSum)
 assert(mainWinSum == 3, "Cool team has 2 starters + 1 swapped general = 3 main wins! got " .. mainWinSum)
 assert(depWinSum == 2, "Cool team has 2 bound deputies = 2 deputy wins! got " .. depWinSum)
-assert(gens[debutSwapGen].main_debut == 1 and gens[debutSwapGen].main_win == 1)
-assert(gens[neverDebutGen].main_debut == 0 and gens[neverDebutGen].main_win == 0)
-print("[PASS] 2/7 Human official match (4 humans, >=60s, swap debut vs unused reserve) recorded accurately.")
+assert(gens[debutSwapGen].main_debut == 1 and gens[debutSwapGen].reserve_debut == 1 and gens[debutSwapGen].survive_count == 1)
+assert(gens[neverDebutGen].main_debut == 0 and gens[neverDebutGen].unused_reserve == 1 and gens[neverDebutGen].unused_reserve_win == 1)
+
+-- 校验第二层：对局明细分片 tfj_match_meta_v1 / tfj_match_log_v1_1
+local meta = fakeDb[tfj_stats.HUMAN_META_KEY]
+local log1 = fakeDb[tfj_stats.HUMAN_LOG_PREFIX .. "1"]
+assert(meta and meta.last_id == 1 and meta.page == 1)
+assert(log1 and #log1 == 1 and log1[1].duration == 120 and log1[1].win_team == "cool")
+assert(#log1[1].seats == 4 and log1[1].seats[1].pid == p1.id and log1[1].seats[1].pushed_out ~= "")
+
+-- 校验第三层：玩家个人生涯存档 tfj_player_stats_v1
+local p1Stat = fakePlayerDb[p1.id] and fakePlayerDb[p1.id][tfj_stats.PLAYER_STATS_KEY]
+assert(p1Stat and p1Stat.matches == 1 and p1Stat.wins == 1 and p1Stat.win_streak == 1 and p1Stat.max_win_streak == 1)
+assert(p1Stat.cool_matches == 1 and p1Stat.cool_wins == 1 and p1Stat.borrow_count == 1 and #p1Stat.recent_matches == 1)
+assert(p1Stat.generals[debutSwapGen].main_debut == 1 and p1Stat.generals[debutSwapGen].main_win == 1)
+print("[PASS] 2/7 Schema v2 (overview + match log shard + player stats) recorded accurately.")
 
 -- 测试 3：共享备选池 + 自由将池 -> 写入 human/free，kept_main 仍正确统计 12 人
 RoomInstance = makeRoom({ tfjReserveOwner = "tfj_owner_shared", tfjPoolMode = "tfj_pool_free" }, { 1, 2, 3, 4 }, 2000, 2200, true)
@@ -415,5 +453,24 @@ local metrics = tfj_stats.computeGeneralMetrics({
 assert(math.abs(metrics.push_rate - 0.3) < 1e-9)
 assert(math.abs(metrics.main_win_rate - 0.75) < 1e-9)
 assert(math.abs(metrics.deputy_win_rate - (1 / 3)) < 1e-9)
-print("[PASS] 7/7 AI sim bucket isolation & derived metrics calculation verified.")
+
+-- 测试 100 局日志自动分片（page 1 -> page 2）与个人最近 30 局环形截断
+ServerConfig = { description = "果酱的3v3血战服", motd = "qq群：206755775" }
+fakeDb[tfj_stats.HUMAN_META_KEY] = { last_id = 100, page = 1, page_size = 100 }
+local fullPage = {}
+for i = 1, 100 do fullPage[i] = { id = i } end
+fakeDb[tfj_stats.HUMAN_LOG_PREFIX .. "1"] = fullPage
+fakePlayerDb[99] = { [tfj_stats.PLAYER_STATS_KEY] = { recent_matches = {} } }
+for i = 1, 30 do table.insert(fakePlayerDb[99][tfj_stats.PLAYER_STATS_KEY].recent_matches, { id = i }) end
+RoomInstance = makeRoom({}, { 99, 2, 3, 4 }, 6000, 6100, true)
+local lgShard = mode.logic():new(RoomInstance)
+RoomInstance.logic = lgShard
+lgShard:assignRoles(); lgShard:adjustSeats(); lgShard:chooseGenerals()
+assert(tfj_stats.recordMatchFinish(RoomInstance, { RoomInstance.players[1] }, false) == true)
+assert(fakeDb[tfj_stats.HUMAN_META_KEY].page == 2 and fakeDb[tfj_stats.HUMAN_META_KEY].last_id == 101)
+assert(#fakeDb[tfj_stats.HUMAN_LOG_PREFIX .. "2"] == 1)
+assert(#fakePlayerDb[99][tfj_stats.PLAYER_STATS_KEY].recent_matches == 30)
+assert(fakePlayerDb[99][tfj_stats.PLAYER_STATS_KEY].recent_matches[1].id == 101)
+
+print("[PASS] 7/7 AI sim isolation, derived metrics, 100-match sharding & 30-match player ring cap verified.")
 print("ALL_STAGE4_TESTS_PASSED")

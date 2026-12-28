@@ -49,6 +49,7 @@ rule:addEffect(fk.BeforeGameOverJudge, {
     local team = tfj.getTeam(player)
     local key = "tfj_deaths_" .. team
     room:setTag(key, (room:getTag(key) or 0) + 1)
+    tfj_stats.recordSeatDeath(room, player.seat)
     tfj.updateBanners(room)
   end,
 })

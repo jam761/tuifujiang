@@ -50,7 +50,12 @@
   ```
 - **只读导出报表或 JSON**（仅依赖 Python 3 标准库）：
   ```bash
+  # 全服大盘报表（含均时长、颜色/座位胜率、武将首发/替补/推副/存活）
   python3 tools/export_tfj_stats.py --db ./server/game.db --bucket human --pool official
+  # 全服玩家个人胜率排行 / 最近 20 局对局明细
+  python3 tools/export_tfj_stats.py --db ./server/game.db --players
+  python3 tools/export_tfj_stats.py --db ./server/game.db --recent 20
+  # 导出 AI 模拟桶结构化 JSON
   python3 tools/export_tfj_stats.py --db ./server/game.db --bucket aisim --pool official --json
   ```
 

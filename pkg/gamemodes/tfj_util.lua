@@ -543,6 +543,7 @@ Fk:addGameEvent(tfj.SwapEventName, nil, function(self)
   local owner = tfj.getReserveOwner(room)
   local deploy = tfj.getDeployMethod(room)
   local nextMain = nil
+  local isBorrow = false
 
   if owner == "shared" then
     local sharedKey = "tfj_shared_reserve_" .. team
@@ -581,6 +582,7 @@ Fk:addGameEvent(tfj.SwapEventName, nil, function(self)
       local mate = tfj.getTeammate(room, player)
       local mateReserve = mate and mate.tag and mate.tag["tfj_reserve"] or {}
       if #mateReserve > 0 then
+        isBorrow = true
         if deploy == "fixed" then
           nextMain = table.remove(mateReserve, #mateReserve)
         else
@@ -603,7 +605,7 @@ Fk:addGameEvent(tfj.SwapEventName, nil, function(self)
   end
 
   tfj.updateBanners(room)
-  tfj_stats.recordMainDebut(room, team, nextMain)
+  tfj_stats.recordMainDebut(room, team, nextMain, player.seat, isBorrow)
 
   local deputyName = player.tag and player.tag["tfj_deputy"] or ""
   tfj.applyMainAndDeputy(room, player, nextMain, deputyName, false)
