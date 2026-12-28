@@ -18,9 +18,14 @@
 > **注意**：扩展目录名必须为 **`tuifujiang`**（对应 `packages/tuifujiang`）。
 
 - **服务端控制台安装**（推荐）：
-  ```text
-  install https://github.com/jam761/tuifujiang
-  ```
+  - 国内镜像（CNB，推荐）：
+    ```text
+    install https://cnb.cool/guojiang-fk/tuifujiang
+    ```
+  - 海外仓库（GitHub）：
+    ```text
+    install https://github.com/jam761/tuifujiang
+    ```
 - **手动安装**：将本仓库克隆或解压至客户端/服务端的 `packages/tuifujiang` 目录。
 - **与 `bloodybattle`（血战）协同**：若同服安装了 `bloodybattle`，本扩展会在 `postLoad` 阶段零侵入动态解锁其 `king_bloodybattle`（王者之战 118 将）与 `bloodybattle_generals` 子包，并桥接 `HX.BloodyBattleSwap` 登场钩子，默认即以王者之战作为推荐将池（未安装时自动回退至房间自由将池）。
 
