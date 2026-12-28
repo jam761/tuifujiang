@@ -6,6 +6,7 @@ local rule = fk.CreateSkill {
 }
 
 local tfj = require "packages.tuifujiang.pkg.gamemodes.tfj_util"
+local tfj_stats = require "packages.tuifujiang.pkg.gamemodes.tfj_stats"
 
 -- 1. 1 号位首个行动回合的摸牌阶段额定摸牌数量 -1
 rule:addEffect(fk.DrawNCards, {
@@ -140,6 +141,18 @@ rule:addEffect("visibility", {
       return false
     end
     return nil
+  end,
+})
+
+-- 6. 对局结束时记录模式专属三维胜率统计（真人桶 / AI 模拟桶自动分流）
+rule:addEffect(fk.GameFinished, {
+  priority = 0.001,
+  can_refresh = function(self, event, target, player, data)
+    return player.seat == 1 and not player.room:getTag("tfj_stats_recorded")
+  end,
+  on_refresh = function(self, event, target, player, data)
+    local winPlayers = type(data) == "table" and data.players or nil
+    tfj_stats.recordMatchFinish(player.room, winPlayers, false)
   end,
 })
 

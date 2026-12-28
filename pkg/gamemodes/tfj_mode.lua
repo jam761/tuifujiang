@@ -46,6 +46,7 @@ local tfj_desc = [[
 
 local tfj_dup = require "packages.tuifujiang.pkg.gamemodes.tfj_dup_skill"
 local tfj_pool = require "packages.tuifujiang.pkg.gamemodes.tfj_pool"
+local tfj_stats = require "packages.tuifujiang.pkg.gamemodes.tfj_stats"
 local tfj = require "packages.tuifujiang.pkg.gamemodes.tfj_util"
 
 -- 校验客户端返回的 3 将盲排结果是否为原列表的合法全排列
@@ -296,6 +297,9 @@ local tfj_getLogic = function()
       return
     end
 
+    -- 初始化本局三维胜率统计跟踪器（记录抽入传牌池的全部武将）
+    tfj_stats.initMatch(room, table.slice(poolAll, 1, totalNeed + 1))
+
     -- 初始 n 包，每包 packSize 张（默认 4 张）
     local packs = {}
     local kept = {}
@@ -375,6 +379,7 @@ local tfj_getLogic = function()
     local cmd1v1 = room:getSettings("tfjCommand1v1") and true or false
     local starterByIdx = {}
     local personalReserves = {}
+    local keptReservesByIdx = {}
     local coolShared, warmShared = {}, {}
 
     if owner == "personal" and deploy == "fixed" then
@@ -450,6 +455,7 @@ local tfj_getLogic = function()
         for j = 2, #ord do
           table.insert(personalReserves[i], ord[j])
         end
+        keptReservesByIdx[i] = table.simpleClone(personalReserves[i])
       end
     else
       -- 首发盲选（适用于阵营共享、或个人备选+临选模式）
@@ -469,6 +475,7 @@ local tfj_getLogic = function()
         starterByIdx[i] = starter
         local rem = table.simpleClone(kept[i])
         table.removeOne(rem, starter)
+        keptReservesByIdx[i] = table.simpleClone(rem)
         if owner == "personal" then
           personalReserves[i] = rem
         else
@@ -532,10 +539,18 @@ local tfj_getLogic = function()
     room:setTag("tfj_shared_reserve_warm", warmShared)
 
     -- 写入每位玩家跨命持久状态并从牌堆移出本局所有已分配武将
+    local selectionRecords = {}
     for i = 1, n do
       local p = room.players[i]
       local firstMain = starterByIdx[i]
       local dep = assignedDeputy[i]
+
+      table.insert(selectionRecords, {
+        team = tfj.getTeam(p),
+        first_main = firstMain,
+        reserves = keptReservesByIdx[i] or {},
+        deputy = dep,
+      })
 
       p.tag = p.tag or {}
       p.tag["tfj_reserve"] = personalReserves[i] or {}
@@ -554,6 +569,7 @@ local tfj_getLogic = function()
       p.gender = mainGen and mainGen.gender or General.Male
       p.kingdom = mainGen and mainGen.kingdom or "qun"
     end
+    tfj_stats.recordInitialSelections(room, selectionRecords)
     for _, gn in ipairs(coolShared) do
       room:findGeneral(gn)
     end

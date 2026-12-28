@@ -2,6 +2,7 @@
 
 local tfj_dup = require "packages.tuifujiang.pkg.gamemodes.tfj_dup_skill"
 local tfj_pool = require "packages.tuifujiang.pkg.gamemodes.tfj_pool"
+local tfj_stats = require "packages.tuifujiang.pkg.gamemodes.tfj_stats"
 
 local tfj = {}
 
@@ -602,6 +603,7 @@ Fk:addGameEvent(tfj.SwapEventName, nil, function(self)
   end
 
   tfj.updateBanners(room)
+  tfj_stats.recordMainDebut(room, team, nextMain)
 
   local deputyName = player.tag and player.tag["tfj_deputy"] or ""
   tfj.applyMainAndDeputy(room, player, nextMain, deputyName, false)

@@ -285,6 +285,7 @@ Fk = {
   ReasonDraw = 2,
   GameStart = "GameStart",
   GamePrepared = "GamePrepared",
+  GameFinished = "GameFinished",
   DrawNCards = "DrawNCards",
   DrawInitialCards = "DrawInitialCards",
   AfterDrawInitialCards = "AfterDrawInitialCards",
@@ -358,6 +359,7 @@ fk = {
   BuryVictim = "BuryVictim",
   GameStart = "GameStart",
   GamePrepared = "GamePrepared",
+  GameFinished = "GameFinished",
   ReasonJustMove = 1,
   ReasonDraw = 2,
 }
@@ -368,6 +370,9 @@ package.preload["packages.tuifujiang.pkg.gamemodes.tfj_dup_skill"] = function()
 end
 package.preload["packages.tuifujiang.pkg.gamemodes.tfj_pool"] = function()
   return dofile("pkg/gamemodes/tfj_pool.lua")
+end
+package.preload["packages.tuifujiang.pkg.gamemodes.tfj_stats"] = function()
+  return dofile("pkg/gamemodes/tfj_stats.lua")
 end
 package.preload["packages.tuifujiang.pkg.gamemodes.tfj_util"] = function()
   return dofile("pkg/gamemodes/tfj_util.lua")

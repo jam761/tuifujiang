@@ -260,6 +260,7 @@ fk = {
   BuryVictim = "BuryVictim",
   GameStart = "GameStart",
   GamePrepared = "GamePrepared",
+  GameFinished = "GameFinished",
   ReasonJustMove = 1,
   ReasonDraw = 2,
 }
@@ -269,6 +270,7 @@ local mockHX = { BloodyBattleSwap = "MOCK_HX_BLOODY_BATTLE_SWAP" }
 package.preload["packages.bloodybattle.hxfs"] = function() return mockHX end
 package.preload["packages.tuifujiang.pkg.gamemodes.tfj_dup_skill"] = function() return dofile("pkg/gamemodes/tfj_dup_skill.lua") end
 package.preload["packages.tuifujiang.pkg.gamemodes.tfj_pool"] = function() return dofile("pkg/gamemodes/tfj_pool.lua") end
+package.preload["packages.tuifujiang.pkg.gamemodes.tfj_stats"] = function() return dofile("pkg/gamemodes/tfj_stats.lua") end
 package.preload["packages.tuifujiang.pkg.gamemodes.tfj_util"] = function() return dofile("pkg/gamemodes/tfj_util.lua") end
 package.preload["packages.tuifujiang.pkg.gamemodes.tfj_mode"] = function() return dofile("pkg/gamemodes/tfj_mode.lua") end
 package.preload["ui_emu.preferences"] = function()
