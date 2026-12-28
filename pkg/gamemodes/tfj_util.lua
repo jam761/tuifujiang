@@ -1,6 +1,7 @@
 -- SPDX-License-Identifier: GPL-3.0-or-later
 
 local tfj_dup = require "packages.tuifujiang.pkg.gamemodes.tfj_dup_skill"
+local tfj_pool = require "packages.tuifujiang.pkg.gamemodes.tfj_pool"
 
 local tfj = {}
 
@@ -41,16 +42,90 @@ function tfj.getTeammate(room, player)
   return nil
 end
 
+---@param room Room
+---@param team "cool"|"warm"
+---@return ServerPlayer?
+function tfj.getTeamMarshal(room, team)
+  local targetRole = team .. "_marshal"
+  for _, p in ipairs(room.players) do
+    if p.role == targetRole then
+      return p
+    end
+  end
+  for _, p in ipairs(room.players) do
+    if tfj.getTeam(p) == team then
+      return p
+    end
+  end
+  return nil
+end
+
+--- 读取房间变体配置（缺省全部回退标准默认规则）
+---@param room Room?
+---@return "personal"|"shared"
+function tfj.getReserveOwner(room)
+  if room and room:getSettings("tfjReserveOwner") == "tfj_owner_shared" then
+    return "shared"
+  end
+  return "personal"
+end
+
+---@param room Room?
+---@return "fixed"|"marshal"|"self"
+function tfj.getDeployMethod(room)
+  local v = room and room:getSettings("tfjDeployMethod") or nil
+  if v == "tfj_deploy_marshal" then
+    return "marshal"
+  elseif v == "tfj_deploy_self" then
+    return "self"
+  end
+  return "fixed"
+end
+
+---@param room Room?
+---@return integer
+function tfj.getReservePerPlayer(room)
+  local v = room and room:getSettings("tfjReserveCount") or nil
+  if v == "tfj_rsv_1" then
+    return 1
+  elseif v == "tfj_rsv_3" then
+    return 3
+  end
+  return 2
+end
+
+---@param room Room?
+---@return "none"|"view"|"all"
+function tfj.getBuddyMode(room)
+  local v = room and room:getSettings("tfjBuddyHand") or nil
+  if v == "tfj_buddy_view" then
+    return "view"
+  elseif v == "tfj_buddy_all" then
+    return "all"
+  end
+  return "none"
+end
+
+--- 触发登场时机并桥接王者之战/血战专属子包监听的 HX.BloodyBattleSwap 事件
+---@param room Room
+---@param player ServerPlayer
+---@param isSwap boolean
+---@param tevent? any
+function tfj.triggerGeneralDebut(room, player, isSwap, tevent)
+  room.logic:trigger(tfj.AfterGeneralDebut, player, { who = player, is_swap = isSwap })
+  local ok_hx, HX = pcall(require, "packages.bloodybattle.hxfs")
+  if ok_hx and type(HX) == "table" and HX.BloodyBattleSwap then
+    room.logic:trigger(HX.BloodyBattleSwap, player, { who = player, tevent = tevent or {} })
+  end
+end
+
 --- 从可用将池随机抽取指定数量武将
---- 规则：默认允许同名但不同技能组的异构武将（general.name 不同）同时入选
+--- 默认使用推荐将池（王者之战）；允许同名但不同技能组的异构武将（general.name 不同）同时入选
 ---@param room Room
 ---@param num integer
 ---@return string[]
 function tfj.getGenerals(room, num)
-  local pool = room.general_pile
-  if not pool or #pool == 0 then
-    pool = table.map(Fk:getAllGenerals(), Util.NameMapper)
-  end
+  local pool = tfj_pool.getCandidateGenerals(room, num)
 
   local blockSameTrueName = room and room:getSettings("NoSameGeneral") or false
   local seenNames = {}
@@ -98,15 +173,7 @@ end
 ---@param team "cool"|"warm"
 ---@return integer
 function tfj.getTeamAvailableReserveCount(room, team)
-  local total = 0
-  for _, p in ipairs(room.players) do
-    if tfj.getTeam(p) == team then
-      local rsv = p.tag and p.tag["tfj_reserve"] or nil
-      if type(rsv) == "table" then
-        total = total + #rsv
-      end
-    end
-  end
+  local total = tfj.getTeamReserveCount(room, team)
   local pending = room:getTag("tfj_pending_swaps_" .. team) or 0
   return math.max(0, total - pending)
 end
@@ -116,6 +183,10 @@ end
 ---@param team "cool"|"warm"
 ---@return integer
 function tfj.getTeamReserveCount(room, team)
+  if tfj.getReserveOwner(room) == "shared" then
+    local list = room:getTag("tfj_shared_reserve_" .. team)
+    return type(list) == "table" and #list or 0
+  end
   local total = 0
   for _, p in ipairs(room.players) do
     if tfj.getTeam(p) == team then
@@ -128,7 +199,7 @@ function tfj.getTeamReserveCount(room, team)
   return total
 end
 
---- 刷新左上角公开比分板与个人私有备选 Banner（仅本人可见）
+--- 刷新左上角公开比分板与私有备选 Banner（个人仅本人/主帅可见；共享仅本队可见）
 ---@param room Room
 function tfj.updateBanners(room)
   local coolDeaths = room:getTag("tfj_deaths_cool") or 0
@@ -139,16 +210,69 @@ function tfj.updateBanners(room)
   -- 冷方得分 = 暖方阵亡数；暖方得分 = 冷方阵亡数
   room:setBanner("@[tfj_score]", { warmDeaths, coolRem, coolDeaths, warmRem })
 
-  -- 个人备选默认仅本人可见（队友与对手均不可见）
+  if tfj.getReserveOwner(room) == "shared" then
+    -- 清理旧个人 Banner（仅在存在时清除，减少冗余广播）
+    for seat = 1, 4 do
+      local pKey = "@[private]&tfj_rsv_" .. seat
+      if room:getBanner(pKey) ~= nil then
+        room:setBanner(pKey, 0)
+      end
+    end
+    local coolIds, warmIds = {}, {}
+    for _, p in ipairs(room.players) do
+      if tfj.getTeam(p) == "cool" then
+        table.insert(coolIds, p.id)
+      else
+        table.insert(warmIds, p.id)
+      end
+    end
+    local coolShared = room:getTag("tfj_shared_reserve_cool") or {}
+    local warmShared = room:getTag("tfj_shared_reserve_warm") or {}
+    if #coolShared > 0 then
+      room:setBanner("@[private]&tfj_cool_rsv", {
+        value = table.simpleClone(coolShared),
+        players = coolIds,
+      })
+    elseif room:getBanner("@[private]&tfj_cool_rsv") ~= nil then
+      room:setBanner("@[private]&tfj_cool_rsv", 0)
+    end
+    if #warmShared > 0 then
+      room:setBanner("@[private]&tfj_warm_rsv", {
+        value = table.simpleClone(warmShared),
+        players = warmIds,
+      })
+    elseif room:getBanner("@[private]&tfj_warm_rsv") ~= nil then
+      room:setBanner("@[private]&tfj_warm_rsv", 0)
+    end
+    return
+  end
+
+  -- 个人备选模式：清理旧共享 Banner
+  if room:getBanner("@[private]&tfj_cool_rsv") ~= nil then
+    room:setBanner("@[private]&tfj_cool_rsv", 0)
+  end
+  if room:getBanner("@[private]&tfj_warm_rsv") ~= nil then
+    room:setBanner("@[private]&tfj_warm_rsv", 0)
+  end
+
+  local cmd1v1 = room:getSettings("tfjCommand1v1") and true or false
+  -- 个人备选默认仅本人可见（队友与对手均不可见；统率模式下真人主帅可查看受控 AI 队友备选）
   for _, p in ipairs(room.players) do
     local seat = p.seat
     if seat and seat > 0 then
       local key = "@[private]&tfj_rsv_" .. seat
       local rsv = p.tag and p.tag["tfj_reserve"] or {}
       if #rsv > 0 then
+        local visPlayers = { p.id }
+        if cmd1v1 and p.id < 0 then
+          local marshal = tfj.getTeamMarshal(room, tfj.getTeam(p))
+          if marshal and marshal.id > 0 and marshal.id ~= p.id then
+            table.insert(visPlayers, marshal.id)
+          end
+        end
         room:setBanner(key, {
           value = table.simpleClone(rsv),
-          players = { p.id },
+          players = visPlayers,
         })
       else
         room:setBanner(key, 0)
@@ -343,7 +467,7 @@ function tfj.drawInitialCards(room, player, n)
     to = player,
     toArea = Card.PlayerHand,
     moveReason = fk.ReasonDraw,
-    skillName = "tfj_swap",
+    skillName = "BloodyBattleSwap",
   }
   for _, id in ipairs(cardIds) do
     table.insert(move_to_notify.moveInfo, {
@@ -361,6 +485,48 @@ function tfj.drawInitialCards(room, player, n)
   return cardIds
 end
 
+--- 在“主帅选将”或“本人选将”模式下从备选池中挑选接替主将，并从 pool 中原地移除
+---@param room Room
+---@param victim ServerPlayer
+---@param pool string[]
+---@param deployMethod "marshal"|"self"
+---@param promptKey string
+---@return string
+local function chooseReserveGeneral(room, victim, pool, deployMethod, promptKey)
+  if #pool <= 1 then
+    return table.remove(pool, 1)
+  end
+
+  local chooser = victim
+  if deployMethod == "marshal" then
+    chooser = tfj.getTeamMarshal(room, tfj.getTeam(victim)) or victim
+  elseif deployMethod == "self" and room:getSettings("tfjCommand1v1") and chooser.id < 0 then
+    local marshal = tfj.getTeamMarshal(room, tfj.getTeam(victim))
+    if marshal and marshal.id > 0 then
+      chooser = marshal
+    end
+  end
+
+  if chooser.id < 0 then
+    return table.remove(pool, 1)
+  end
+
+  local req = Request:new({ chooser }, "AskForGeneral")
+  req.focus_text = "tfj_choose_swap_focus"
+  req.timeout = room:getSettings("generalTimeout")
+  req:setData(chooser, { pool, 1, true, false, "askForGeneralsChosen", promptKey })
+  req:setDefaultReply(chooser, { pool[1] })
+  req:ask()
+
+  local res = req:getResult(chooser)
+  local picked = type(res) == "table" and res[1] or res
+  if type(picked) ~= "string" or not table.contains(pool, picked) then
+    picked = pool[1]
+  end
+  table.removeOne(pool, picked)
+  return picked
+end
+
 tfj.SwapEventName = "TfjSwapEvent"
 
 Fk:addGameEvent(tfj.SwapEventName, nil, function(self)
@@ -373,34 +539,65 @@ Fk:addGameEvent(tfj.SwapEventName, nil, function(self)
   local pendingKey = "tfj_pending_swaps_" .. team
   room:setTag(pendingKey, math.max(0, (room:getTag(pendingKey) or 0) - 1))
 
-  -- 选择接替的主将：优先个人备选队首；死光则借队友压底（队尾）
-  local myReserve = player.tag and player.tag["tfj_reserve"] or {}
+  local owner = tfj.getReserveOwner(room)
+  local deploy = tfj.getDeployMethod(room)
   local nextMain = nil
-  if #myReserve > 0 then
-    nextMain = table.remove(myReserve, 1)
-    player.tag["tfj_reserve"] = myReserve
+
+  if owner == "shared" then
+    local sharedKey = "tfj_shared_reserve_" .. team
+    local sharedPool = room:getTag(sharedKey) or {}
+    if #sharedPool == 0 then
+      room:gameOver(player:getEnemies(true))
+      return
+    end
+    if deploy == "fixed" then
+      nextMain = table.remove(sharedPool, 1)
+    else
+      nextMain = chooseReserveGeneral(room, player, sharedPool, deploy, "#tfj_choose_shared_swap:::seat#" .. player.seat)
+    end
+    room:setTag(sharedKey, sharedPool)
     room:sendLog {
-      type = "#TfjSwapSelf",
+      type = "#TfjSwapShared",
       from = player.id,
       arg = nextMain,
     }
   else
-    local mate = tfj.getTeammate(room, player)
-    local mateReserve = mate and mate.tag and mate.tag["tfj_reserve"] or {}
-    if #mateReserve > 0 then
-      nextMain = table.remove(mateReserve, #mateReserve)
-      mate.tag["tfj_reserve"] = mateReserve
+    -- 个人备选：优先自己备选；死光则借用队友备选（固定排将严格取压底最后顺位）
+    local myReserve = player.tag and player.tag["tfj_reserve"] or {}
+    if #myReserve > 0 then
+      if deploy == "fixed" then
+        nextMain = table.remove(myReserve, 1)
+      else
+        nextMain = chooseReserveGeneral(room, player, myReserve, deploy, "#tfj_choose_self_swap:::seat#" .. player.seat)
+      end
+      player.tag["tfj_reserve"] = myReserve
       room:sendLog {
-        type = "#TfjBorrowLife",
+        type = "#TfjSwapSelf",
         from = player.id,
-        to = { mate.id },
         arg = nextMain,
-        toast = true,
       }
     else
-      -- 本人及队友均无可用备选，立即判对方阵营获胜
-      room:gameOver(player:getEnemies(true))
-      return
+      local mate = tfj.getTeammate(room, player)
+      local mateReserve = mate and mate.tag and mate.tag["tfj_reserve"] or {}
+      if #mateReserve > 0 then
+        if deploy == "fixed" then
+          nextMain = table.remove(mateReserve, #mateReserve)
+        else
+          nextMain = chooseReserveGeneral(room, player, mateReserve, deploy, "#tfj_choose_borrow_swap:::seat#" .. player.seat)
+        end
+        mate.tag["tfj_reserve"] = mateReserve
+        room:sendLog {
+          type = "#TfjBorrowLife",
+          from = player.id,
+          to = { mate.id },
+          arg = nextMain,
+          toast = true,
+        }
+      else
+        -- 本人及队友均无可用备选，立即判对方阵营获胜
+        room:gameOver(player:getEnemies(true))
+        return
+      end
     end
   end
 
@@ -410,8 +607,8 @@ Fk:addGameEvent(tfj.SwapEventName, nil, function(self)
   tfj.applyMainAndDeputy(room, player, nextMain, deputyName, false)
 
   -- 严格按规则 4.3 顺序结算：
-  -- 1. 分发起始手牌前：亮将后 / 登场时时机
-  room.logic:trigger(tfj.AfterGeneralDebut, player, { who = player, is_swap = true })
+  -- 1. 分发起始手牌前：亮将后 / 登场时时机（同步桥接 HX.BloodyBattleSwap）
+  tfj.triggerGeneralDebut(room, player, true, tevent)
 
   -- 2. 分发 4 张起始手牌
   local drawData = DrawInitialData:new { num = 4 }

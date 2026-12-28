@@ -30,7 +30,7 @@ rule:addEffect(fk.DrawInitialCards, {
     return target == player and #(player.room.logic.event_recorder[GameEvent.Turn] or Util.DummyTable) == 0
   end,
   on_refresh = function(self, event, target, player, data)
-    player.room.logic:trigger(tfj.AfterGeneralDebut, player, { who = player, is_swap = false })
+    tfj.triggerGeneralDebut(player.room, player, false, {})
     if player.seat == 4 then
       data.num = data.num + 1
     end
@@ -120,6 +120,26 @@ rule:addEffect(fk.BuryVictim, {
     lastEvent:addCleaner(function()
       tfj.doSwap(player, event)
     end)
+  end,
+})
+
+-- 5. 队友通牌“仅查看”模式：顺拆选牌时暗置队友手牌
+rule:addEffect("visibility", {
+  card_visible = function(self, player, card, toChoose)
+    local room = Fk:currentRoom()
+    if not room then return nil end
+    if tfj.getBuddyMode(room) ~= "view" or not toChoose then
+      return nil
+    end
+    local owner = room:getCardOwner(card)
+    local area = room:getCardArea(card)
+    if owner and owner ~= player and area == Card.PlayerHand and owner:isBuddy(player) then
+      if room:getSettings("tfjCommand1v1") and player.id > 0 and owner.id < 0 then
+        return nil
+      end
+      return false
+    end
+    return nil
   end,
 })
 

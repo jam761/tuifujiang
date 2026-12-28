@@ -366,6 +366,9 @@ fk = {
 package.preload["packages.tuifujiang.pkg.gamemodes.tfj_dup_skill"] = function()
   return dofile("pkg/gamemodes/tfj_dup_skill.lua")
 end
+package.preload["packages.tuifujiang.pkg.gamemodes.tfj_pool"] = function()
+  return dofile("pkg/gamemodes/tfj_pool.lua")
+end
 package.preload["packages.tuifujiang.pkg.gamemodes.tfj_util"] = function()
   return dofile("pkg/gamemodes/tfj_util.lua")
 end

@@ -15,8 +15,20 @@ GraphicsBox {
 
   property var generals: []
   property int selectedIndex: -1
+  property string mode: "personal"
+  property string customTitle: ""
 
-  title.text: Lua.tr("#tfj_arrange_mains_title")
+  function slotLabel(idx, total, boxMode) {
+    if (boxMode === "shared") {
+      return Lua.tr("tfj_shared_slot") + " " + (idx + 1);
+    }
+    if (idx === 0) return Lua.tr("tfj_slot_1");
+    if (idx === total - 1) return (idx + 1) + ". " + Lua.tr("tfj_slot_bottom");
+    if (idx === 1) return Lua.tr("tfj_slot_2");
+    return (idx + 1) + ". " + Lua.tr("tfj_slot_mid_other");
+  }
+
+  title.text: root.customTitle !== "" ? Lua.tr(root.customTitle) : Lua.tr("#tfj_arrange_mains_title")
   width: Math.max(photoRow.width + 80, 420)
   height: 330
 
@@ -25,7 +37,7 @@ GraphicsBox {
     anchors.top: parent.top
     anchors.topMargin: 36
     anchors.horizontalCenter: parent.horizontalCenter
-    spacing: 14
+    spacing: root.generals.length >= 5 ? 8 : 14
 
     Repeater {
       model: root.generals
@@ -40,13 +52,13 @@ GraphicsBox {
           width: 96
           height: 24
           radius: 4
-          color: index === 0 ? "#B8860B" : (index === 2 ? "#2B6B84" : "#525866")
-          border.color: index === 0 ? "#FFD76A" : (index === 2 ? "#7CD4EE" : "#9AA3B2")
+          color: index === 0 ? "#B8860B" : (index === root.generals.length - 1 ? "#2B6B84" : "#525866")
+          border.color: index === 0 ? "#FFD76A" : (index === root.generals.length - 1 ? "#7CD4EE" : "#9AA3B2")
           border.width: 1
 
           Text {
             anchors.centerIn: parent
-            text: index === 0 ? Lua.tr("tfj_slot_1") : (index === 1 ? Lua.tr("tfj_slot_2") : Lua.tr("tfj_slot_3"))
+            text: root.slotLabel(index, root.generals.length, root.mode)
             color: "#FFFFFF"
             font.pixelSize: 12
             font.bold: true
