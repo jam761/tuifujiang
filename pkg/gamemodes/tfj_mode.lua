@@ -700,6 +700,11 @@ if ok_w and W then
         _settingsKey = "tfjFreeTeam",
         title = "tfj_set_free_team",
       },
+      W.ComboRow {
+        _settingsKey = "tfjStatsPolicy",
+        title = "tfj_set_stats_policy",
+        model = { "tfj_stats_auto", "tfj_stats_on", "tfj_stats_off" },
+      },
     },
   }
 end
@@ -762,6 +767,12 @@ Fk:loadTranslationTable {
 
   ["tfj_set_free_team"] = "自由选队",
   ["help: tfj_set_free_team"] = "开启后开局前允许真人玩家自行选择加入队伍 A 或队伍 B",
+
+  ["tfj_set_stats_policy"] = "胜率数据统计",
+  ["help: tfj_set_stats_policy"] = "自动：仅在官方统计服务器默认开启，其他服务器默认关闭（服主也可在 freekill.server.config.json 配置 tfjEnableStats: true 全局开启）",
+  ["tfj_stats_auto"] = "自动（仅官方统计服）",
+  ["tfj_stats_on"] = "开启",
+  ["tfj_stats_off"] = "关闭",
 
   -- 选将 / 排将 / 自由选队交互
   ["tfj_draft_focus"] = "传牌挑选",

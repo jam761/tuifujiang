@@ -339,8 +339,8 @@ assert(not table.contains(Fk.game_mode_disabled["tuifujiang"], "king_bloodybattl
   "king_bloodybattle must be removed from game_mode_disabled[tuifujiang]!")
 assert(not table.contains(Fk.game_mode_disabled["tuifujiang"], "bloodybattle_generals"),
   "bloodybattle_generals must be removed from game_mode_disabled[tuifujiang]!")
-assert(mode.ui_settings and #mode.ui_settings == 1 and #mode.ui_settings[1] == 7,
-  "ui_settings should expose 1 clean group with 7 controls!")
+assert(mode.ui_settings and #mode.ui_settings == 1 and #mode.ui_settings[1] == 8,
+  "ui_settings should expose 1 clean group with 8 controls!")
 print("[PASS] 2/7 Dynamic whitelist unlock & ui_settings verified.")
 
 -- 构造房间与玩家工厂

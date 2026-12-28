@@ -283,7 +283,9 @@ Request = {
   end,
 }
 
--- 测试 2：4 真人 + >=60s + 王者之战推荐池 -> 写入 human/official
+-- 测试 2：4 真人 + >=60s + 王者之战推荐池 -> 仅在果酱服默认开启写入 human/official
+ServerConfig = { description = "果酱的3v3血战服", motd = "qq群：206755775" }
+assert(tfj_stats.isHomeServer() == true)
 fakeDb = {}
 RoomInstance = makeRoom({}, { 1, 2, 3, 4 }, 1000, 1120, true)
 local lg = mode.logic():new(RoomInstance)
@@ -367,14 +369,34 @@ assert(tfj_stats.recordMatchFinish(RoomInstance, { RoomInstance.players[1] }, fa
 assert(fakeDb[tfj_stats.HUMAN_BUCKET].pools.official.matches == beforeMatches)
 print("[PASS] 5/7 All invalid matches (<60s, non-1v1 bots, draw, freeAssign, duplicate trigger) blocked.")
 
--- 测试 6：单机非 freekill-asio 环境静默跳过，0 警告 0 报错
+-- 测试 6：开源友好开关（陌生服默认关闭不写库、手动开启/关闭、ServerConfig.tfjEnableStats 覆盖）与单机非 asio 静默跳过
+ServerConfig = { description = "某第三方测试服", motd = "欢迎来玩" }
+assert(tfj_stats.isHomeServer() == false)
+RoomInstance = makeRoom({}, { 1, 2, 3, 4 }, 1000, 1200, true)
+tfj_stats.initMatch(RoomInstance, { "king_btl__s1" })
+assert(tfj_stats.recordMatchFinish(RoomInstance, dummyW, false) == false, "Third-party server must default stats OFF!")
+
+-- 陌生服手动选择 tfj_stats_on 或配置 ServerConfig.tfjEnableStats = true 可开启
+RoomInstance = makeRoom({ tfjStatsPolicy = "tfj_stats_on" }, { 1, 2, 3, 4 }, 1000, 1200, true)
+tfj_stats.initMatch(RoomInstance, { "king_btl__s1" })
+assert(tfj_stats.recordMatchFinish(RoomInstance, dummyW, false) == true, "Manual tfj_stats_on must allow stats on third-party server!")
+
+ServerConfig = { description = "果酱的3v3血战服", motd = "qq群：206755775" }
+RoomInstance = makeRoom({ tfjStatsPolicy = "tfj_stats_off" }, { 1, 2, 3, 4 }, 1000, 1200, true)
+tfj_stats.initMatch(RoomInstance, { "king_btl__s1" })
+assert(tfj_stats.recordMatchFinish(RoomInstance, dummyW, false) == false, "Manual tfj_stats_off must disable stats even on home server!")
+
+ServerConfig = { description = "其他服", tfjEnableStats = true }
+assert(tfj_stats.isHomeServer() == true, "ServerConfig.tfjEnableStats = true must override auto detection!")
+ServerConfig = { description = "某第三方测试服" } -- 恢复陌生服环境验证下面 AI 模拟桶不受限制
+
 RoomInstance = makeRoom({}, { 1, 2, 3, 4 }, 1000, 1200, false)
 tfj_stats.initMatch(RoomInstance, { "king_btl__s1" })
 assert(tfj_stats.canPersist(RoomInstance) == false)
 assert(tfj_stats.recordMatchFinish(RoomInstance, dummyW, false) == false)
-print("[PASS] 6/7 Local non-asio room silently skipped with zero qWarning.")
+print("[PASS] 6/7 Stats server-detection/policy switch & local non-asio silent skip verified.")
 
--- 测试 7：AI 加速模拟桶（0 真人、0 秒）隔离写入 aisim 桶 & 派生指标精确计算
+-- 测试 7：AI 加速模拟桶（0 真人、0 秒、陌生服也允许）隔离写入 aisim 桶 & 派生指标精确计算
 for round = 1, 2 do
   RoomInstance = makeRoom({ tfjAiSimMode = true }, { -1, -2, -3, -4 }, 5000, 5000, true)
   local lgAI = mode.logic():new(RoomInstance)

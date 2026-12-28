@@ -32,24 +32,32 @@ def load_bucket_from_sqlite(db_path: Path, bucket_key: str) -> dict | None:
             ).fetchall()
         }
         table_name = None
-        for candidate in ("global_save_state", "globalSaveState"):
+        for candidate in ("globalSaves", "global_save_state", "globalSaveState"):
             if candidate in tables:
                 table_name = candidate
                 break
         if table_name is None:
-            raise RuntimeError("数据库中未找到 global_save_state 表")
+            raise RuntimeError("数据库中未找到 globalSaves / global_save_state 表")
 
         cols = [row[1] for row in cur.execute(f"PRAGMA table_info({table_name})").fetchall()]
-        key_col = "key" if "key" in cols else cols[0]
-        val_col = "value" if "value" in cols else ("data" if "data" in cols else cols[1])
-
-        row = cur.execute(
-            f"SELECT {val_col} FROM {table_name} WHERE {key_col} = ?",
-            (bucket_key,),
-        ).fetchone()
+        if "uid" in cols and "key" in cols and "data" in cols:
+            row = cur.execute(
+                f"SELECT data FROM {table_name} WHERE uid = 0 AND key = ?",
+                (bucket_key,),
+            ).fetchone()
+        else:
+            key_col = "key" if "key" in cols else cols[0]
+            val_col = "value" if "value" in cols else ("data" if "data" in cols else cols[1])
+            row = cur.execute(
+                f"SELECT {val_col} FROM {table_name} WHERE {key_col} = ?",
+                (bucket_key,),
+            ).fetchone()
         if not row or not row[0]:
             return None
-        return json.loads(row[0])
+        raw_val = row[0]
+        if isinstance(raw_val, (bytes, bytearray, memoryview)):
+            raw_val = bytes(raw_val).decode("utf-8")
+        return json.loads(raw_val)
     finally:
         conn.close()
 

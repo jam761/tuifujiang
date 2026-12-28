@@ -7,6 +7,44 @@ tfj_stats.HUMAN_BUCKET = "tfj_stats_human_v1"
 tfj_stats.AISIM_BUCKET = "tfj_stats_aisim_v1"
 tfj_stats.SCHEMA_VERSION = 1
 
+--- 判断当前运行环境是否为官方默认统计服务器（果酱的3v3血战服）
+--- 说明：FreeKill 服务端在沙箱化之前已将 freekill.server.config.json 读取至全局 ServerConfig；
+--- 任何服主也可通过 ServerConfig.tfjEnableStats = true/false 显式覆盖默认行为。
+---@return boolean
+function tfj_stats.isHomeServer()
+  local cfg = rawget(_G, "ServerConfig")
+  if type(cfg) ~= "table" then
+    return false
+  end
+  if type(cfg.tfjEnableStats) == "boolean" then
+    return cfg.tfjEnableStats
+  end
+  local desc = type(cfg.description) == "string" and cfg.description or ""
+  local motd = type(cfg.motd) == "string" and cfg.motd or ""
+  local combined = desc .. "\n" .. motd
+  if string.find(combined, "果酱的3v3血战", 1, true) or string.find(combined, "206755775", 1, true) then
+    return true
+  end
+  return false
+end
+
+--- 判断本局是否允许写入胜率统计数据（开源友好：第三方服务器默认关闭，绝不写入无关数据）
+---@param room Room?
+---@param isAiSim? boolean
+---@return boolean
+function tfj_stats.isStatsEnabled(room, isAiSim)
+  if isAiSim == true then
+    return true
+  end
+  local policy = room and room:getSettings("tfjStatsPolicy") or "tfj_stats_auto"
+  if policy == "tfj_stats_on" then
+    return true
+  elseif policy == "tfj_stats_off" then
+    return false
+  end
+  return tfj_stats.isHomeServer()
+end
+
 --- 判断当前运行环境是否支持无警告的 GlobalSaveState 持久化
 --- 特别说明：单机内置非 freekill-asio 服务端中 room.room 存在但无 getGlobalSaveState，
 --- 若直接调用会触发引擎 qWarning，此处预先拦截并静默返回 false。
@@ -201,6 +239,10 @@ function tfj_stats.recordMatchFinish(room, winPlayers, forceAiSim)
   local isAiSim = (forceAiSim == true)
     or (room:getSettings("tfjAiSimMode") == true)
     or (room:getTag("tfj_ai_sim_mode") == true)
+
+  if not tfj_stats.isStatsEnabled(room, isAiSim) then
+    return false
+  end
 
   if not isAiSim then
     local now = (type(room._mock_now) == "number") and room._mock_now or os.time()
