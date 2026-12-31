@@ -8,6 +8,12 @@ tfj_pool.COMPAT_PACKAGES = {
   "bloodybattle_generals",
 }
 
+-- 推荐将池默认剔除名单（机制严重拖慢节奏或破坏 2v2 推副将对局体验的武将）
+tfj_pool.RECOMMENDED_BANLIST = {
+  ["king_btl__daqiao"] = true,  -- 大乔
+  ["king_btl__xuhuang"] = true, -- 徐晃
+}
+
 local function arrayContains(t, val)
   if type(t) ~= "table" then return false end
   for _, v in ipairs(t) do
@@ -94,7 +100,9 @@ function tfj_pool.getCandidateGenerals(room, minRequired)
       local kingList = {}
       local seen = {}
       for _, g in ipairs(kb.generals) do
-        if g and g.name and not g.hidden and not g.total_hidden and not disabledSet[g.name] and not seen[g.name] then
+        if g and g.name and not g.hidden and not g.total_hidden
+          and not tfj_pool.RECOMMENDED_BANLIST[g.name]
+          and not disabledSet[g.name] and not seen[g.name] then
           seen[g.name] = true
           table.insert(kingList, g.name)
         end

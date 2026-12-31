@@ -38,7 +38,8 @@ local tfj_desc = [[
 ---
 
 ## 五、 房间变体选项
-- **将池模式**：默认使用内置推荐将池（**王者之战**，已自动解锁兼容），也可切换为房主自由勾选的将池。
+- **时长设置**：支持自定义**真操作时长**与**真选将时长**（高于房间默认时长时生效，最高 1800 秒，推荐统率模式调高）。
+- **将池模式**：默认使用内置推荐将池（**王者之战**，自动解锁兼容并默认剔除大乔、徐晃与房主单禁将），也可切换为房主自由勾选的将池。
 - **备选归属 × 登场方式**：正交组合 `个人备选 / 阵营共享` × `固定排将 / 主帅选将 / 本人选将`。
 - **备选主将数**：支持每人 **2 名**（默认）/ **1 名**（快节奏）/ **3 名**（长局）。
 - **队友通牌 / 统率模式 / 自由选队**：支持关闭 / 仅查看 / 完全通牌；支持 1v1 真人控队友（自动关手气卡）及开局自由选队。
@@ -97,6 +98,20 @@ local tfj_getLogic = function()
     if room:getSettings("tfjCommand1v1") and room.settings and room.settings._game then
       room.settings._game.luckTime = 0
     end
+    -- 自定义出牌/操作时长与选将时长（高于房间默认值时生效，最高 1800 秒）
+    local moreTimeout = tonumber(room:getSettings("tfjMoreTimeout")) or 0
+    if moreTimeout > 1800 then moreTimeout = 1800 end
+    if moreTimeout > (tonumber(room.timeout) or 0) then
+      room.timeout = moreTimeout
+    end
+    local moreGenTimeout = tonumber(room:getSettings("tfjMoreGeneralTimeout")) or 0
+    if moreGenTimeout > 1800 then moreGenTimeout = 1800 end
+    if moreGenTimeout > 0 and room.settings and room.settings._game then
+      local curGen = tonumber(room.settings._game.generalTimeout) or tonumber(room:getSettings("generalTimeout")) or 0
+      if moreGenTimeout > curGen then
+        room.settings._game.generalTimeout = moreGenTimeout
+      end
+    end
   end
 
   function tfj_logic:assignRoles()
@@ -118,7 +133,7 @@ local tfj_getLogic = function()
       local choices = { "tfj_team_a", "tfj_team_b", "tfj_team_random" }
       local req = Request:new(humans, "AskForChoices")
       req.focus_text = "tfj_free_team_focus"
-      req.timeout = room:getSettings("generalTimeout")
+      req.timeout = tfj.getGeneralTimeout(room)
       req.receive_decode = false
       for _, p in ipairs(humans) do
         req:setData(p, {
@@ -308,7 +323,30 @@ local tfj_getLogic = function()
       kept[i] = {}
     end
 
-    local timeout = room:getSettings("generalTimeout")
+    local timeout = tfj.getGeneralTimeout(room)
+
+    local function getSeatIdx(p, fallbackIdx)
+      return (p and p.seat and p.seat > 0) and p.seat or fallbackIdx
+    end
+
+    local function formatSeatLabel(p, fallbackIdx)
+      local sIdx = getSeatIdx(p, fallbackIdx)
+      local seatStr = Fk:translate("seat#" .. sIdx)
+      local roleStr = (p and p.role and p.role ~= "") and Fk:translate(p.role) or ""
+      if roleStr ~= "" and roleStr ~= p.role then
+        return seatStr .. " · " .. roleStr
+      end
+      return seatStr
+    end
+
+    -- 选将期间在右下角角色面板上挂载醒目座次标牌（@tfj_seat），选将完成后自动清除
+    if type(room.setPlayerMark) == "function" then
+      for i = 1, n do
+        local p = room.players[i]
+        local sIdx = getSeatIdx(p, i)
+        room:setPlayerMark(p, "@tfj_seat", "seat#" .. tostring(sIdx))
+      end
+    end
 
     -- 阶段 A：draftRounds 轮同步传牌挑选（最后一轮剩余尾张传给下家并自动归属）
     for round = 1, draftRounds do
@@ -317,12 +355,13 @@ local tfj_getLogic = function()
       req.timeout = timeout
       for i = 1, n do
         local p = room.players[i]
+        local sIdx = getSeatIdx(p, i)
         local keptNames = {}
         for _, gn in ipairs(kept[i]) do
           table.insert(keptNames, Fk:translate(gn))
         end
         local keptStr = #keptNames > 0 and table.concat(keptNames, "、") or Fk:translate("tfj_none")
-        local prompt = "#tfj_draft_prompt:::" .. round .. ":" .. keptStr
+        local prompt = "#tfj_draft_prompt:::seat#" .. sIdx .. ":" .. round .. ":" .. keptStr
         req:setData(p, { packs[i], 1, true, false, "askForGeneralsChosen", prompt })
         req:setDefaultReply(p, { packs[i][1] })
       end
@@ -357,8 +396,10 @@ local tfj_getLogic = function()
     reqPush.timeout = timeout
     for i = 1, n do
       local p = room.players[i]
+      local sIdx = getSeatIdx(p, i)
       local nextIdx = (i % n) + 1
-      local prompt = "#tfj_assign_deputy_prompt:::seat#" .. nextIdx
+      local nextSeat = getSeatIdx(room.players[nextIdx], nextIdx)
+      local prompt = "#tfj_assign_deputy_prompt:::seat#" .. sIdx .. ":seat#" .. nextSeat
       reqPush:setData(p, { kept[i], 1, true, false, "askForGeneralsChosen", prompt })
       reqPush:setDefaultReply(p, { kept[i][#kept[i]] })
     end
@@ -401,6 +442,7 @@ local tfj_getLogic = function()
                 generals = table.simpleClone(kept[idx]),
                 mode = "personal",
                 customTitle = "#tfj_arrange_mains_title",
+                seatText = formatSeatLabel(p, idx),
               },
             },
           })
@@ -435,6 +477,7 @@ local tfj_getLogic = function()
                   generals = table.simpleClone(kept[vIdx]),
                   mode = "personal",
                   customTitle = "#tfj_arrange_mate_title",
+                  seatText = "AI队友 · " .. formatSeatLabel(vanguard, vIdx),
                 },
               },
             })
@@ -466,7 +509,9 @@ local tfj_getLogic = function()
       reqStart.timeout = timeout
       for i = 1, n do
         local p = room.players[i]
-        reqStart:setData(p, { kept[i], 1, true, false, "askForGeneralsChosen", "#tfj_choose_starter_prompt" })
+        local sIdx = getSeatIdx(p, i)
+        local prompt = "#tfj_choose_starter_prompt:::seat#" .. sIdx
+        reqStart:setData(p, { kept[i], 1, true, false, "askForGeneralsChosen", prompt })
         reqStart:setDefaultReply(p, { kept[i][1] })
       end
       reqStart:ask()
@@ -506,6 +551,7 @@ local tfj_getLogic = function()
           reqShared.focus_text = "tfj_arrange_shared_focus"
           reqShared.timeout = timeout
           for _, m in ipairs(humanMarshals) do
+            local mIdx = table.indexOf(room.players, m) or 1
             local poolTeam = tfj.getTeam(m) == "cool" and coolShared or warmShared
             reqShared:setData(m, {
               component = {
@@ -514,6 +560,7 @@ local tfj_getLogic = function()
                   generals = table.simpleClone(poolTeam),
                   mode = "shared",
                   customTitle = "#tfj_arrange_shared_title",
+                  seatText = formatSeatLabel(m, mIdx),
                 },
               },
             })
@@ -534,6 +581,13 @@ local tfj_getLogic = function()
             end
           end
         end
+      end
+    end
+
+    -- 选将流程全部结束，清除右下角临时座次标牌
+    if type(room.setPlayerMark) == "function" then
+      for i = 1, n do
+        room:setPlayerMark(room.players[i], "@tfj_seat", 0)
       end
     end
 
@@ -674,8 +728,23 @@ local tfj_mode = fk.CreateGameMode {
 local ok_w, W = pcall(require, "ui_emu.preferences")
 if ok_w and W then
   tfj_mode.ui_settings = {
-    W.PreferenceGroup {
-      title = "Properties_tuifujiang",
+    W.PreferenceGroup { -- 时长设置
+      title = "tfj_group_timeout",
+      W.SpinRow {
+        _settingsKey = "tfjMoreTimeout",
+        title = "tfj_set_more_timeout",
+        from = 0,
+        to = 1800,
+      },
+      W.SpinRow {
+        _settingsKey = "tfjMoreGeneralTimeout",
+        title = "tfj_set_more_general_timeout",
+        from = 0,
+        to = 1800,
+      },
+    },
+    W.PreferenceGroup { -- 将池与变体规则
+      title = "tfj_group_rules",
       W.ComboRow {
         _settingsKey = "tfjPoolMode",
         title = "tfj_set_pool_mode",
@@ -696,6 +765,9 @@ if ok_w and W then
         title = "tfj_set_reserve_count",
         model = { "tfj_rsv_2", "tfj_rsv_1", "tfj_rsv_3" },
       },
+    },
+    W.PreferenceGroup { -- 队伍与对局协作
+      title = "tfj_group_team",
       W.ComboRow {
         _settingsKey = "tfjBuddyHand",
         title = "tfj_set_buddy_hand",
@@ -709,6 +781,9 @@ if ok_w and W then
         _settingsKey = "tfjFreeTeam",
         title = "tfj_set_free_team",
       },
+    },
+    W.PreferenceGroup { -- 其他设置
+      title = "tfj_group_other",
       W.ComboRow {
         _settingsKey = "tfjStatsPolicy",
         title = "tfj_set_stats_policy",
@@ -733,6 +808,12 @@ Fk:loadTranslationTable {
   [":tuifujiang"] = tfj_desc,
   ["#tfj__rule&"] = "22血战·推副将",
   ["Properties_tuifujiang"] = "推副将变体设置",
+  ["tfj_group_timeout"] = "时长设置",
+  ["tfj_group_rules"] = "将池与变体规则",
+  ["tfj_group_team"] = "队伍与对局协作",
+  ["tfj_group_other"] = "其他设置",
+  ["@tfj_seat"] = "座次",
+  ["tfj_current_seat_prefix"] = "当前座次：",
   ["cool"] = "冷色方",
   ["warm"] = "暖色方",
   ["cool_marshal"] = "冷方主帅",
@@ -743,8 +824,13 @@ Fk:loadTranslationTable {
   ["BloodyBattleSwap"] = "换将",
 
   -- 房间设置选项
+  ["tfj_set_more_timeout"] = "<b>真操作时长（低于默认无效）</b>",
+  ["help: tfj_set_more_timeout"] = "高于房间默认出牌时长时生效，本局操作时长将改为此数值（单位：秒，最多 1800 秒，适合统率模式）",
+  ["tfj_set_more_general_timeout"] = "<b>真选将时长（低于默认无效）</b>",
+  ["help: tfj_set_more_general_timeout"] = "高于房间默认选将时长时生效，传牌、推副将、排将及选将时长均改为此数值（单位：秒，最多 1800 秒）",
+
   ["tfj_set_pool_mode"] = "将池模式",
-  ["help: tfj_set_pool_mode"] = "默认使用血战“王者之战”子包全部武将（自动解锁兼容并剔除单禁将）；切换为自由将池则使用房主勾选的武将包",
+  ["help: tfj_set_pool_mode"] = "默认使用血战“王者之战”子包武将（自动解锁兼容并默认剔除大乔、徐晃及房主单禁将）；切换为自由将池则使用房主勾选的武将包",
   ["tfj_pool_king"] = "推荐将池（王者之战）",
   ["tfj_pool_free"] = "自由将池",
 
@@ -785,16 +871,16 @@ Fk:loadTranslationTable {
 
   -- 选将 / 排将 / 自由选队交互
   ["tfj_draft_focus"] = "传牌挑选",
-  ["#tfj_draft_prompt"] = "第 %arg 轮传牌挑选：请选取 1 名武将自留（已自留：%arg2），其余传给下家",
+  ["#tfj_draft_prompt"] = "【%arg】第 %arg2 轮传牌挑选：请选取 1 名武将自留（已自留：%arg3），其余传给下家",
   ["tfj_assign_deputy_focus"] = "指派副将",
-  ["#tfj_assign_deputy_prompt"] = "请秘密选取 1 名武将，指派给你的下家（%arg）作为本局副将",
+  ["#tfj_assign_deputy_prompt"] = "【你是 %arg】请秘密选取 1 名武将，指派给下家（%arg2）作为本局副将",
   ["tfj_arrange_mains_focus"] = "盲排主将",
   ["#tfj_arrange_mains_title"] = "点击两张武将牌交换位置，排定主将出场顺序（尚未揭晓副将）",
   ["#tfj_arrange_mate_title"] = "统率模式：请为你的 AI 队友排定主将出场顺序",
   ["tfj_arrange_shared_focus"] = "排定共享备选",
   ["#tfj_arrange_shared_title"] = "主帅排将：点击两张武将牌交换位置，排定本队共享备选池的出场顺序",
   ["tfj_choose_starter_focus"] = "选择首发",
-  ["#tfj_choose_starter_prompt"] = "请秘密选取 1 名作为首发主将，其余进入备选池（尚未揭晓副将）",
+  ["#tfj_choose_starter_prompt"] = "【你是 %arg】请秘密选取 1 名作为首发主将，其余进入备选池（尚未揭晓副将）",
   ["tfj_choose_swap_focus"] = "选择接替主将",
   ["#tfj_choose_self_swap"] = "请为 %arg 选择下一名登场的备选主将",
   ["#tfj_choose_shared_swap"] = "请从本队共享备选池中为 %arg 选择接替主将",

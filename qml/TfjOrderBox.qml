@@ -17,6 +17,7 @@ GraphicsBox {
   property int selectedIndex: -1
   property string mode: "personal"
   property string customTitle: ""
+  property string seatText: ""
 
   function slotLabel(idx, total, boxMode) {
     if (boxMode === "shared") {
@@ -28,14 +29,38 @@ GraphicsBox {
     return (idx + 1) + ". " + Lua.tr("tfj_slot_mid_other");
   }
 
-  title.text: root.customTitle !== "" ? Lua.tr(root.customTitle) : Lua.tr("#tfj_arrange_mains_title")
-  width: Math.max(photoRow.width + 80, 420)
-  height: 330
+  title.text: (root.seatText !== "" ? ("【" + root.seatText + "】") : "")
+    + (root.customTitle !== "" ? Lua.tr(root.customTitle) : Lua.tr("#tfj_arrange_mains_title"))
+  width: Math.max(photoRow.width + 80, 460)
+  height: root.seatText !== "" ? 356 : 330
+
+  Rectangle {
+    id: seatBanner
+    visible: root.seatText !== ""
+    anchors.top: parent.top
+    anchors.topMargin: 34
+    anchors.horizontalCenter: parent.horizontalCenter
+    width: Math.min(parent.width - 40, seatBannerText.implicitWidth + 28)
+    height: 26
+    radius: 13
+    color: "#2C3E50"
+    border.color: "#F3C86A"
+    border.width: 1
+
+    Text {
+      id: seatBannerText
+      anchors.centerIn: parent
+      text: Lua.tr("tfj_current_seat_prefix") + root.seatText
+      color: "#FFE39A"
+      font.pixelSize: 13
+      font.bold: true
+    }
+  }
 
   Row {
     id: photoRow
     anchors.top: parent.top
-    anchors.topMargin: 36
+    anchors.topMargin: root.seatText !== "" ? 68 : 36
     anchors.horizontalCenter: parent.horizontalCenter
     spacing: root.generals.length >= 5 ? 8 : 14
 

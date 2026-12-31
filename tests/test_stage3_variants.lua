@@ -307,6 +307,8 @@ for i = 1, 24 do
   local g = makeGen("king_btl__g" .. i)
   table.insert(kingGenerals, g)
 end
+table.insert(kingGenerals, makeGen("king_btl__daqiao"))
+table.insert(kingGenerals, makeGen("king_btl__xuhuang"))
 for i = 1, 24 do
   local g = makeGen("free__g" .. i)
   table.insert(freePoolNames, g.name)
@@ -339,9 +341,14 @@ assert(not table.contains(Fk.game_mode_disabled["tuifujiang"], "king_bloodybattl
   "king_bloodybattle must be removed from game_mode_disabled[tuifujiang]!")
 assert(not table.contains(Fk.game_mode_disabled["tuifujiang"], "bloodybattle_generals"),
   "bloodybattle_generals must be removed from game_mode_disabled[tuifujiang]!")
-assert(mode.ui_settings and #mode.ui_settings == 1 and #mode.ui_settings[1] == 8,
-  "ui_settings should expose 1 clean group with 8 controls!")
-print("[PASS] 2/7 Dynamic whitelist unlock & ui_settings verified.")
+assert(mode.ui_settings and #mode.ui_settings == 4,
+  "ui_settings should expose 4 categorized groups!")
+local totalControls = 0
+for _, grp in ipairs(mode.ui_settings) do
+  totalControls = totalControls + #grp
+end
+assert(totalControls == 10, "ui_settings should expose 10 controls across 4 groups!")
+print("[PASS] 2/8 Dynamic whitelist unlock & 4-group ui_settings (10 controls) verified.")
 
 -- 构造房间与玩家工厂
 local function makePlayer(id)
@@ -404,7 +411,8 @@ local function makeRoom(settings, ids)
     tags = {},
     banners = {},
     logs = {},
-    settings = { _game = { luckTime = 5 }, _mode = settings },
+    timeout = 15,
+    settings = { _game = { luckTime = 5, generalTimeout = 15 }, _mode = settings },
     current = ps[1],
     over_winners = nil,
     getSettings = function(self, k)
@@ -428,7 +436,11 @@ local function makeRoom(settings, ids)
     end,
     setCurrent = function(self, p) self.current = p end,
     setPlayerProperty = function(_, p, k, v) p[k] = v end,
-    setPlayerMark = function(_, p, k, v) p.mark[k] = v end,
+    setPlayerMark = function(self, p, k, v)
+      p.mark[k] = v
+      self.mark_history = self.mark_history or {}
+      table.insert(self.mark_history, { pid = p.id, seat = p.seat, key = k, val = v })
+    end,
     broadcastProperty = function() end,
     sendLog = function(self, l) table.insert(self.logs, l) end,
     findGeneral = function(self, g) table.removeOne(self.general_pile, g) end,
@@ -683,5 +695,68 @@ assert(RoomInstance.players[3].controller ~= nil and RoomInstance.players[4].con
 local aiBanner = RoomInstance:getBanner("@[private]&tfj_rsv_3")
 assert(aiBanner and table.contains(aiBanner.players, RoomInstance.players[1].id),
   "Human marshal must be able to view controlled AI vanguard's personal reserve!")
-print("[PASS] 7/7 Buddy visibility, command 1v1 & free team selection verified.")
+print("[PASS] 7/8 Buddy visibility, command 1v1 & free team selection verified.")
+
+-- 断言 8：自定义时长覆盖、大乔/徐晃默认剔除、选将座次标牌与全部文字提示座次
+customRequests = {}
+RoomInstance = makeRoom({
+  tfjMoreTimeout = 90,
+  tfjMoreGeneralTimeout = 180,
+}, { 1, 2, 3, 4 })
+local logicT = mode.logic():new(RoomInstance)
+RoomInstance.logic = logicT
+assert(RoomInstance.timeout == 90, "tfjMoreTimeout=90 must override default timeout=15!")
+assert(RoomInstance.settings._game.generalTimeout == 180, "tfjMoreGeneralTimeout=180 must override default generalTimeout=15!")
+
+-- 低于默认值时不覆盖
+local lowRoom = makeRoom({ tfjMoreTimeout = 5, tfjMoreGeneralTimeout = 10 }, { 1, 2, 3, 4 })
+mode.logic():new(lowRoom)
+assert(lowRoom.timeout == 15, "tfjMoreTimeout below default must not lower timeout!")
+assert(lowRoom.settings._game.generalTimeout == 15, "tfjMoreGeneralTimeout below default must not lower generalTimeout!")
+
+-- 验证大乔与徐晃在推荐将池中被自动剔除
+local tfj_pool = require "packages.tuifujiang.pkg.gamemodes.tfj_pool"
+local cand = tfj_pool.getCandidateGenerals(RoomInstance, 16)
+assert(not table.contains(cand, "king_btl__daqiao"), "king_btl__daqiao must be excluded from recommended pool!")
+assert(not table.contains(cand, "king_btl__xuhuang"), "king_btl__xuhuang must be excluded from recommended pool!")
+
+-- 验证选将全流程的超时值、右下角 @tfj_seat 标牌挂起与清除，以及文字提示/盲排弹窗座次
+logicT:assignRoles(); logicT:adjustSeats(); logicT:chooseGenerals()
+
+local seatMarksSet = 0
+local seatMarksCleared = 0
+for _, mh in ipairs(RoomInstance.mark_history or {}) do
+  if mh.key == "@tfj_seat" then
+    if mh.val == "seat#" .. tostring(mh.seat) then seatMarksSet = seatMarksSet + 1 end
+    if mh.val == 0 then seatMarksCleared = seatMarksCleared + 1 end
+  end
+end
+assert(seatMarksSet == 4, "All 4 players must receive @tfj_seat mark during general selection!")
+assert(seatMarksCleared == 4, "All 4 players must have @tfj_seat cleared after general selection!")
+for _, p in ipairs(RoomInstance.players) do
+  assert(p:getMark("@tfj_seat") == 0, "@tfj_seat must be 0 after chooseGenerals!")
+end
+
+local sawDraftSeat, sawPushSeat, sawOrderSeat = false, false, false
+for _, r in ipairs(customRequests) do
+  assert(r.timeout == 180, "Selection requests must use custom general timeout=180!")
+  if r.focus_text == "tfj_draft_focus" then
+    local p1 = RoomInstance.players[1]
+    local prompt = r.data[p1.id][6]
+    assert(string.find(prompt, ":::seat#1:", 1, true), "Draft prompt must include current seat#1!")
+    sawDraftSeat = true
+  elseif r.focus_text == "tfj_assign_deputy_focus" then
+    local p1 = RoomInstance.players[1]
+    local prompt = r.data[p1.id][6]
+    assert(string.find(prompt, ":::seat#1:seat#2", 1, true), "Assign deputy prompt must include self seat#1 and next seat#2!")
+    sawPushSeat = true
+  elseif r.focus_text == "tfj_arrange_mains_focus" then
+    local p1 = RoomInstance.players[1]
+    local prop = r.data[p1.id].component.prop
+    assert(type(prop.seatText) == "string" and prop.seatText ~= "", "TfjOrderBox prop must include seatText!")
+    sawOrderSeat = true
+  end
+end
+assert(sawDraftSeat and sawPushSeat and sawOrderSeat, "Must verify seat hints in draft, push deputy and blind order!")
+print("[PASS] 8/8 Custom timeout, Daqiao/Xuhuang banlist & seat hints (mark + prompt + order box) verified.")
 print("ALL_STAGE3_TESTS_PASSED")

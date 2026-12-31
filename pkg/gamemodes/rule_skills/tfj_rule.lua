@@ -24,13 +24,16 @@ rule:addEffect(fk.DrawNCards, {
   end,
 })
 
--- 2. 开局首发触发“亮将后/登场时”时机 + 4 号位起始手牌数量 +1
+-- 2. 开局首发触发“亮将后/登场时”时机 + 4 号位起始手牌数量 +1 + 兜底清理选将座次标牌
 rule:addEffect(fk.DrawInitialCards, {
   priority = 0.001,
   can_refresh = function(self, event, target, player, data)
     return target == player and #(player.room.logic.event_recorder[GameEvent.Turn] or Util.DummyTable) == 0
   end,
   on_refresh = function(self, event, target, player, data)
+    if player:getMark("@tfj_seat") ~= 0 then
+      player.room:setPlayerMark(player, "@tfj_seat", 0)
+    end
     tfj.triggerGeneralDebut(player.room, player, false, {})
     if player.seat == 4 then
       data.num = data.num + 1
@@ -68,14 +71,14 @@ rule:addEffect(fk.BuryVictim, {
       return
     end
 
-    -- 预先锁定 1 个待换将名额，防止同一事件连杀多人时误判仍可换将
-    local pendingKey = "tfj_pending_swaps_" .. team
-    room:setTag(pendingKey, (room:getTag(pendingKey) or 0) + 1)
-
     player:bury()
     if player.rest > 0 then
       return
     end
+
+    -- 预先锁定 1 个待换将名额，防止同一事件连杀多人时误判仍可换将
+    local pendingKey = "tfj_pending_swaps_" .. team
+    room:setTag(pendingKey, (room:getTag(pendingKey) or 0) + 1)
 
     local current = room.logic:getCurrentEvent()
     local isOwnTurn = (room.current == player)

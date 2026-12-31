@@ -107,6 +107,18 @@ function tfj.getBuddyMode(room)
   return "none"
 end
 
+--- 获取本局生效的选将时长（自定义真选将时长高于默认时覆盖，最高 1800 秒）
+---@param room Room?
+---@return integer
+function tfj.getGeneralTimeout(room)
+  if not room then return 15 end
+  local base = tonumber(room:getSettings("generalTimeout")) or 0
+  local extra = tonumber(room:getSettings("tfjMoreGeneralTimeout")) or 0
+  local val = math.max(base, extra)
+  if val > 1800 then val = 1800 end
+  return val
+end
+
 --- 触发登场时机并桥接王者之战/血战专属子包监听的 HX.BloodyBattleSwap 事件
 ---@param room Room
 ---@param player ServerPlayer
@@ -514,7 +526,7 @@ local function chooseReserveGeneral(room, victim, pool, deployMethod, promptKey)
 
   local req = Request:new({ chooser }, "AskForGeneral")
   req.focus_text = "tfj_choose_swap_focus"
-  req.timeout = room:getSettings("generalTimeout")
+  req.timeout = tfj.getGeneralTimeout(room)
   req:setData(chooser, { pool, 1, true, false, "askForGeneralsChosen", promptKey })
   req:setDefaultReply(chooser, { pool[1] })
   req:ask()
