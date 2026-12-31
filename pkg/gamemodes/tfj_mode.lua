@@ -266,24 +266,6 @@ local tfj_getLogic = function()
       end
     end
 
-    -- 统率模式：真人主帅接管本队 AI 先锋并默认通牌
-    if cmd1v1 then
-      local pairs1v1 = {
-        { room.players[1], room.players[3] },
-        { room.players[2], room.players[4] },
-      }
-      for _, pr in ipairs(pairs1v1) do
-        local marshal, vanguard = pr[1], pr[2]
-        if marshal and vanguard and marshal.id > 0 and vanguard.id < 0 then
-          if type(vanguard.setInitController) == "function" then
-            vanguard:setInitController(marshal._splayer)
-          end
-          linkBuddy(marshal, vanguard)
-        end
-      end
-      room:sendLog { type = "#tfj_command_1v1_tip", toast = true }
-    end
-
     -- 队友通牌（仅查看 / 完全通牌均需建立 buddy 关系）
     if tfj.getBuddyMode(room) ~= "none" then
       linkBuddy(room.players[1], room.players[3])
@@ -294,7 +276,29 @@ local tfj_getLogic = function()
   end
 
   function tfj_logic:adjustSeats()
-    self.room:arrangeSeats(self.room.players)
+    local room = self.room
+    room:arrangeSeats(room.players)
+
+    -- 统率模式：待客户端完成 4 座次排列后再绑定 AI 先锋控制权与通牌，避免排座前视角切换错乱
+    if room:getSettings("tfjCommand1v1") then
+      local pairs1v1 = {
+        { room.players[1], room.players[3] },
+        { room.players[2], room.players[4] },
+      }
+      for _, pr in ipairs(pairs1v1) do
+        local marshal, vanguard = pr[1], pr[2]
+        if marshal and vanguard and marshal.id > 0 and vanguard.id < 0 then
+          if type(vanguard.setInitController) == "function" then
+            vanguard:setInitController(marshal._splayer)
+          end
+          if type(marshal.addBuddy) == "function" then
+            marshal:addBuddy(vanguard)
+            vanguard:addBuddy(marshal)
+          end
+        end
+      end
+      room:sendLog { type = "#tfj_command_1v1_tip", toast = true }
+    end
   end
 
   function tfj_logic:chooseGenerals()
