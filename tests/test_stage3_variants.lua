@@ -203,8 +203,11 @@ Fk = {
   },
   translations = { zh_CN = {} },
   qml_marks = {},
+  mini_games = {},
   game_modes = {},
 }
+function Fk:addMiniGame(spec) self.mini_games[spec.name] = spec end
+json = { encode = function() return "{}" end }
 function Fk:loadTranslationTable(t, lang)
   lang = lang or "zh_CN"
   self.translations[lang] = self.translations[lang] or {}
@@ -261,6 +264,7 @@ fk = {
   GameStart = "GameStart",
   GamePrepared = "GamePrepared",
   GameFinished = "GameFinished",
+  Player_Online = 1,
   ReasonJustMove = 1,
   ReasonDraw = 2,
 }
@@ -355,6 +359,11 @@ local function makePlayer(id)
   return {
     id = id,
     _splayer = { id = id },
+    serverplayer = { getState = function() return fk.Player_Online end },
+    doNotify = function(self, cmd, data)
+      self.notifies = self.notifies or {}
+      table.insert(self.notifies, { cmd = cmd, data = data })
+    end,
     role = "",
     seat = 0,
     phase = Player.NotActive,
@@ -758,5 +767,59 @@ for _, r in ipairs(customRequests) do
   end
 end
 assert(sawDraftSeat and sawPushSeat and sawOrderSeat, "Must verify seat hints in draft, push deputy and blind order!")
-print("[PASS] 8/8 Custom timeout, Daqiao/Xuhuang banlist & seat hints (mark + prompt + order box) verified.")
+print("[PASS] 8/9 Custom timeout, Daqiao/Xuhuang banlist & seat hints (mark + prompt + order box) verified.")
+
+-- 断言 9：实时选队 MiniGame（加入 / 满员提示自动换边 / 确定锁定 / 取消反悔 / 离开 / 全员确认完成）
+assert(Fk.mini_games["tfj_team_select"] ~= nil, "tfj_team_select MiniGame must be registered!")
+local mgSpec = Fk.mini_games["tfj_team_select"]
+assert(mgSpec.qml_path == "packages/tuifujiang/qml/TfjTeamSelect", "MiniGame qml_path mismatch!")
+
+local mgRoom = makeRoom({ tfjFreeTeam = true }, { 1, 2, 3, 4 })
+mgRoom.askToMiniGame = function(self, players, params)
+  assert(params.game_type == "tfj_team_select", "Must invoke tfj_team_select MiniGame!")
+  local p1, p2, p3, p4 = players[1], players[2], players[3], players[4]
+  -- p1、p2 加入队伍1
+  mgSpec.update_func(p1, { "join", "team_a" })
+  mgSpec.update_func(p2, { "join", "team_a" })
+  local st = self:getTag("tfj_team_select_state")
+  assert(#st.team_a == 2 and st.side_by_player["1"] == "team_a" and st.side_by_player["2"] == "team_a")
+  -- p3 尝试加入已满的队伍1 → 自动提示满员并切到队伍2
+  mgSpec.update_func(p3, { "join", "team_a" })
+  assert(st.side_by_player["3"] == "team_b" and st.message ~= "" and st.message_to == 3,
+    "Full team_a must redirect p3 to team_b with toast message!")
+  -- p1 点击确认后无法切队；取消确认后可离开再切回
+  mgSpec.update_func(p1, { "ready" })
+  assert(st.ready["1"] == true)
+  mgSpec.update_func(p1, { "join", "team_b" })
+  assert(st.side_by_player["1"] == "team_a", "Ready player must not switch team before unready!")
+  mgSpec.update_func(p1, { "unready" })
+  assert(st.ready["1"] == false)
+  mgSpec.update_func(p1, { "leave" })
+  assert(st.side_by_player["1"] == nil, "Unready player can leave team!")
+  mgSpec.update_func(p1, { "join", "team_a" })
+  -- p4 加入队伍2，全员确认
+  mgSpec.update_func(p4, { "join", "team_b" })
+  mgSpec.update_func(p1, { "ready" })
+  mgSpec.update_func(p2, { "ready" })
+  mgSpec.update_func(p3, { "ready" })
+  assert(st.phase == "select", "Must stay in select phase until all online humans ready!")
+  mgSpec.update_func(p4, { "ready" })
+  assert(st.phase == "done", "Must transition to done once all online humans confirm!")
+end
+RoomInstance = mgRoom
+local logicMG = mode.logic():new(mgRoom)
+mgRoom.logic = logicMG
+logicMG:assignRoles(); logicMG:adjustSeats()
+assert(mgRoom.players[1]:isFriend(mgRoom.players[3]) and mgRoom.players[2]:isFriend(mgRoom.players[4]))
+local function findById(arr, id)
+  for _, x in ipairs(arr) do if x.id == id then return x end end
+  return nil
+end
+local p1Obj = findById(mgRoom.players, 1)
+local p2Obj = findById(mgRoom.players, 2)
+local p3Obj = findById(mgRoom.players, 3)
+local p4Obj = findById(mgRoom.players, 4)
+assert(p1Obj:isFriend(p2Obj) and p3Obj:isFriend(p4Obj) and not p1Obj:isFriend(p3Obj),
+  "Team select MiniGame must group (p1,p2) vs (p3,p4)!")
+print("[PASS] 9/9 Interactive team select MiniGame (join/full/ready/unready/leave/done) verified.")
 print("ALL_STAGE3_TESTS_PASSED")

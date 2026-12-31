@@ -130,36 +130,82 @@ local tfj_getLogic = function()
     end
 
     if freeTeam and #humans > 0 then
-      local choices = { "tfj_team_a", "tfj_team_b", "tfj_team_random" }
-      local req = Request:new(humans, "AskForChoices")
-      req.focus_text = "tfj_free_team_focus"
-      req.timeout = tfj.getGeneralTimeout(room)
-      req.receive_decode = false
-      for _, p in ipairs(humans) do
-        req:setData(p, {
-          choices,
-          choices,
-          { 1, 1 },
-          false,
-          "#tfj__rule&",
-          "#tfj_free_team_prompt",
-          false,
-          true,
-        })
-        req:setDefaultReply(p, { "tfj_team_random" })
-      end
-      req:ask()
-
       local teamA, teamB, undecided = {}, {}, {}
-      for _, p in ipairs(humans) do
-        local res = req:getResult(p)
-        local pick = type(res) == "table" and res[1] or res
-        if pick == "tfj_team_a" then
-          table.insert(teamA, p)
-        elseif pick == "tfj_team_b" then
-          table.insert(teamB, p)
-        else
-          table.insert(undecided, p)
+
+      if type(room.askToMiniGame) == "function" then
+        local state = {
+          team_a = {},
+          team_b = {},
+          side_by_player = {},
+          ready = {},
+          message = "",
+          message_to = 0,
+          phase = "select",
+          max_per_side = 2,
+          players = table.map(room.players, function(p)
+            local sp = p._splayer
+            return {
+              id = p.id,
+              screenName = (sp and type(sp.getScreenName) == "function") and sp:getScreenName() or tostring(p.id),
+              general = p.general or "",
+              avatar = (sp and type(sp.getAvatar) == "function") and sp:getAvatar() or (p.general or ""),
+            }
+          end),
+        }
+        room:setTag("tfj_team_select_state", state)
+        local dataTable = {}
+        for _, p in ipairs(humans) do
+          dataTable[p.id] = state
+        end
+        room:askToMiniGame(humans, {
+          skill_name = "tfj_ts_title",
+          game_type = "tfj_team_select",
+          data_table = dataTable,
+          timeout = tfj.getGeneralTimeout(room),
+        })
+
+        state = room:getTag("tfj_team_select_state") or state
+        for _, p in ipairs(humans) do
+          local side = state.side_by_player and state.side_by_player[tostring(p.id)] or nil
+          if side == "team_a" then
+            table.insert(teamA, p)
+          elseif side == "team_b" then
+            table.insert(teamB, p)
+          else
+            table.insert(undecided, p)
+          end
+        end
+      else
+        local choices = { "tfj_team_a", "tfj_team_b", "tfj_team_random" }
+        local req = Request:new(humans, "AskForChoices")
+        req.focus_text = "tfj_free_team_focus"
+        req.timeout = tfj.getGeneralTimeout(room)
+        req.receive_decode = false
+        for _, p in ipairs(humans) do
+          req:setData(p, {
+            choices,
+            choices,
+            { 1, 1 },
+            false,
+            "#tfj__rule&",
+            "#tfj_free_team_prompt",
+            false,
+            true,
+          })
+          req:setDefaultReply(p, { "tfj_team_random" })
+        end
+        req:ask()
+
+        for _, p in ipairs(humans) do
+          local res = req:getResult(p)
+          local pick = type(res) == "table" and res[1] or res
+          if pick == "tfj_team_a" then
+            table.insert(teamA, p)
+          elseif pick == "tfj_team_b" then
+            table.insert(teamB, p)
+          else
+            table.insert(undecided, p)
+          end
         end
       end
 
@@ -865,7 +911,7 @@ Fk:loadTranslationTable {
   ["help: tfj_set_command_1v1"] = "开启后真人优先担任主帅并操控本队 AI 先锋，自动关闭手气卡",
 
   ["tfj_set_free_team"] = "自由选队",
-  ["help: tfj_set_free_team"] = "开启后开局前允许真人玩家自行选择加入队伍 A 或队伍 B",
+  ["help: tfj_set_free_team"] = "开启后开局前进入选队界面，可实时查看队友、自由切队并二次确认（全员确认后随机分配冷暖阵营）",
 
   ["tfj_set_stats_policy"] = "胜率数据统计",
   ["help: tfj_set_stats_policy"] = "自动：仅在官方统计服务器默认开启，其他服务器默认关闭（服主也可在 freekill.server.config.json 配置 tfjEnableStats: true 全局开启）",
@@ -894,6 +940,15 @@ Fk:loadTranslationTable {
   ["tfj_team_a"] = "队伍 A",
   ["tfj_team_b"] = "队伍 B",
   ["tfj_team_random"] = "随机分队",
+  ["tfj_ts_title"] = "选择阵营",
+  ["tfj_ts_team_1"] = "队伍1",
+  ["tfj_ts_team_2"] = "队伍2",
+  ["tfj_ts_empty_slot"] = "空位",
+  ["tfj_ts_join_side"] = "加入",
+  ["tfj_ts_leave_side"] = "离开",
+  ["tfj_ts_ready"] = "已确认",
+  ["tfj_ts_not_ready"] = "未确认（可切换队伍）",
+  ["#tfj_ts_side_full"] = "%arg 已满（最多2人），已为你加入 %arg2",
 
   -- 排将槽位标签
   ["tfj_slot_1"] = "1. 首发登场",
@@ -917,5 +972,94 @@ Fk:loadTranslationTable {
   ["#TfjPoolFallback"] = "未检测到足够的“王者之战”推荐将池武将，已自动切换为当前房间自由将池",
   ["#tfj_command_1v1_tip"] = "已开启统率模式：真人优先为主帅并操控 AI 队友（手气卡已关闭）",
 }
+
+if Fk and type(Fk.addMiniGame) == "function" then
+  Fk:addMiniGame {
+    name = "tfj_team_select",
+    qml_path = "packages/tuifujiang/qml/TfjTeamSelect",
+    default_choice = function() return "" end,
+    update_func = function(player, data)
+      local room = player.room
+      local state = room:getTag("tfj_team_select_state")
+      if type(state) ~= "table" or type(data) ~= "table" then return end
+
+      local action = data[1]
+      local pid = player.id
+      local key = tostring(pid)
+      local maxPerSide = state.max_per_side or 2
+      state.message = ""
+      state.message_to = 0
+
+      if action == "join" then
+        if not state.ready[key] then
+          local reqSide = data[2] == "team_b" and "team_b" or "team_a"
+          local targetSide = reqSide
+          local msg = ""
+          if #state[targetSide] >= maxPerSide and state.side_by_player[key] ~= targetSide then
+            targetSide = (targetSide == "team_a") and "team_b" or "team_a"
+            msg = "#tfj_ts_side_full:::"
+              .. (reqSide == "team_a" and "tfj_ts_team_1" or "tfj_ts_team_2") .. ":"
+              .. (targetSide == "team_a" and "tfj_ts_team_1" or "tfj_ts_team_2")
+          end
+          if #state[targetSide] < maxPerSide or state.side_by_player[key] == targetSide then
+            table.removeOne(state.team_a, pid)
+            table.removeOne(state.team_b, pid)
+            state.side_by_player[key] = nil
+            if not table.contains(state[targetSide], pid) then
+              table.insert(state[targetSide], pid)
+            end
+            state.side_by_player[key] = targetSide
+            state.ready[key] = false
+          end
+          state.message = msg
+          state.message_to = pid
+        end
+      elseif action == "ready" then
+        if state.side_by_player[key] == "team_a" or state.side_by_player[key] == "team_b" then
+          state.ready[key] = true
+        end
+      elseif action == "unready" then
+        state.ready[key] = false
+      elseif action == "leave" then
+        if not state.ready[key] then
+          table.removeOne(state.team_a, pid)
+          table.removeOne(state.team_b, pid)
+          state.side_by_player[key] = nil
+        end
+      end
+
+      -- 检查所有在线真人是否都已选队并完成二次确认
+      local allOnlineReady = true
+      for _, p in ipairs(room.players) do
+        local isOnline = true
+        if p.serverplayer and type(p.serverplayer.getState) == "function" and fk and fk.Player_Online ~= nil then
+          isOnline = (p.serverplayer:getState() == fk.Player_Online)
+        end
+        if p.id > 0 and isOnline then
+          local pk = tostring(p.id)
+          local side = state.side_by_player[pk]
+          if (side ~= "team_a" and side ~= "team_b") or not state.ready[pk] then
+            allOnlineReady = false
+            break
+          end
+        end
+      end
+      if allOnlineReady then
+        state.phase = "done"
+      end
+
+      room:setTag("tfj_team_select_state", state)
+      local encoded = (json and type(json.encode) == "function")
+        and json.encode({ type = "state", state = state })
+        or "{}"
+      local syncData = "sync," .. encoded
+      for _, p in ipairs(room.players) do
+        if type(p.doNotify) == "function" then
+          p:doNotify("UpdateMiniGame", syncData)
+        end
+      end
+    end,
+  }
+end
 
 return tfj_mode
