@@ -771,13 +771,15 @@ do
     gsEff.event = fk.GameStart
     gsEff.skeleton = jxSkel
     gsEff.triggerable = function(self, ev)
-      assert(type(ev) == "table" and type(ev.setCostData) == "function",
-        "GameStart trigger must receive a clean event object with setCostData!")
+      assert(type(ev) == "table" and type(ev.setCostData) == "function" and type(ev.setSkillData) == "function",
+        "GameStart trigger must receive a clean event object with setCostData & setSkillData!")
       return true
     end
     gsEff.doCost = function(self, ev)
       ev:setCostData(self, "clean_gs_payload")
       assert(ev:getCostData(self) == "clean_gs_payload", "GameStart cost_data roundtrip failed!")
+      ev:setSkillData(self, "cancel_cost", true)
+      assert(ev:isCancelCost(self) == true, "GameStart cancel_cost / setSkillData roundtrip failed!")
       gameStartCostVerified = true
     end
     table.insert(jxSkel.effects, gsEff)

@@ -310,20 +310,36 @@ local TFJ_PERSISTENT_MARKS = {
   ["_tfj_first_turn_draw-noclear"] = true,
 }
 
-local function makeCleanTriggerEvent(evCls)
-  if type(evCls) == "table" and type(evCls.create) == "function" then
-    local ok, inst = pcall(evCls.create, evCls, nil)
-    if ok and inst then
+local function makeCleanTriggerEvent(room, player, evCls)
+  if type(evCls) == "table" and type(evCls.new) == "function"
+      and (type(evCls.isSubclassOf) ~= "function" or (TriggerEvent and evCls:isSubclassOf(TriggerEvent))) then
+    local ok, inst = pcall(evCls.new, evCls, room, player, nil)
+    if ok and inst and type(inst.setSkillData) == "function" then
       return inst
     end
   end
-  local costMap = {}
+  local skillData = {}
   return {
     event = evCls,
+    room = room,
+    target = player,
     data = nil,
-    cost_data = costMap,
-    setCostData = function(_, sk, val) costMap[sk] = val end,
-    getCostData = function(_, sk) return costMap[sk] end,
+    skill_data = skillData,
+    finished_skills = {},
+    invoked_times = {},
+    setSkillData = function(self, sk, k, v)
+      local name = type(sk) == "table" and sk.name or tostring(sk)
+      skillData[name] = skillData[name] or {}
+      skillData[name][k] = v
+    end,
+    getSkillData = function(self, sk, k)
+      local name = type(sk) == "table" and sk.name or tostring(sk)
+      return skillData[name] and skillData[name][k]
+    end,
+    setCostData = function(self, sk, v) self:setSkillData(sk, "cost_data", v) end,
+    getCostData = function(self, sk) return self:getSkillData(sk, "cost_data") end,
+    isCancelCost = function(self, sk) return not not self:getSkillData(sk, "cancel_cost") end,
+    breakCheck = function() return false end,
   }
 end
 
@@ -680,7 +696,7 @@ Fk:addGameEvent(tfj.SwapEventName, nil, function(self)
         if player.dead then break end
         if eff:isInstanceOf(TriggerSkill) and (eff.event == fk.GameStart or eff.event == fk.GamePrepared) then
           xpcall(function()
-            local startEv = makeCleanTriggerEvent(eff.event)
+            local startEv = makeCleanTriggerEvent(room, player, eff.event)
             if eff:triggerable(startEv, player, player, nil) then
               return eff:doCost(startEv, player, player, nil)
             end
