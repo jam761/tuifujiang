@@ -306,6 +306,27 @@ local function skillMatchesKingdom(skillName, kingdom)
   return true
 end
 
+local TFJ_PERSISTENT_MARKS = {
+  ["_tfj_first_turn_draw-noclear"] = true,
+}
+
+local function makeCleanTriggerEvent(evCls)
+  if type(evCls) == "table" and type(evCls.create) == "function" then
+    local ok, inst = pcall(evCls.create, evCls, nil)
+    if ok and inst then
+      return inst
+    end
+  end
+  local costMap = {}
+  return {
+    event = evCls,
+    data = nil,
+    cost_data = costMap,
+    setCostData = function(_, sk, val) costMap[sk] = val end,
+    getCostData = function(_, sk) return costMap[sk] end,
+  }
+end
+
 --- 严格按主将面板设置属性并装载主副将技能（同名技能自动克隆镜像副本实现独立双份生效）
 ---@param room Room
 ---@param player ServerPlayer
@@ -317,7 +338,7 @@ function tfj.applyMainAndDeputy(room, player, mainName, deputyName, isInitial)
   player.tag = player.tag or {}
   player.tag["tfj_rebuilding"] = true
 
-  -- 1. 若为阵亡换将重生：彻底卸载旧技能、清空历史与恢复栏位
+  -- 1. 若为阵亡换将重生：彻底卸载旧技能、清空历史/残留永久标记与恢复栏位
   if not isInitial then
     local curSkills = {}
     for _, s in ipairs(player.player_skills or {}) do
@@ -325,6 +346,23 @@ function tfj.applyMainAndDeputy(room, player, mainName, deputyName, isInitial)
     end
     if #curSkills > 0 then
       room:handleAddLoseSkills(player, "-" .. table.concat(curSkills, "|-"), nil, false, true)
+    end
+
+    -- 清除 bury() 跳过的技能 -noclear 永久标记（保留模式内部持久标记），确保副将觉醒/记录型技能彻底刷新且不污染新主将
+    if type(player.mark) == "table" then
+      local marksToClear = {}
+      for markName, markVal in pairs(player.mark) do
+        if type(markName) == "string" and not TFJ_PERSISTENT_MARKS[markName] and markVal ~= 0 then
+          table.insert(marksToClear, markName)
+        end
+      end
+      for _, markName in ipairs(marksToClear) do
+        if type(room.setPlayerMark) == "function" then
+          room:setPlayerMark(player, markName, 0)
+        else
+          player.mark[markName] = nil
+        end
+      end
     end
 
     -- 清空旧技能与副将基础技能的历史次数（服务端+客户端同步归零，确保限定技/觉醒技刷新）
@@ -642,8 +680,9 @@ Fk:addGameEvent(tfj.SwapEventName, nil, function(self)
         if player.dead then break end
         if eff:isInstanceOf(TriggerSkill) and (eff.event == fk.GameStart or eff.event == fk.GamePrepared) then
           xpcall(function()
-            if eff:triggerable(tevent, player, player, nil) then
-              return eff:doCost(tevent, player, player, nil)
+            local startEv = makeCleanTriggerEvent(eff.event)
+            if eff:triggerable(startEv, player, player, nil) then
+              return eff:doCost(startEv, player, player, nil)
             end
           end, function(err)
             fk.qWarning("[tuifujiang] GameStart trigger error: " .. tostring(err))

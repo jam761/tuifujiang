@@ -499,7 +499,12 @@ local function makePlayer(id)
     bury = function(self)
       self.buried = true
       self.hand = {}
-      self.mark = {}
+      -- 对齐真实 freekill-core ServerPlayer:throwAllMarks：仅清除不含 -noclear 的标记
+      for k in pairs(self.mark) do
+        if type(k) ~= "string" or not string.find(k, "-noclear", 1, true) then
+          self.mark[k] = nil
+        end
+      end
       self.skillUsedHistory = {}
     end,
     reset = function() end,
@@ -745,7 +750,7 @@ effDrawInit.on_refresh(nil, fk.DrawInitialCards, p4, p4, di)
 assert(di.num == 5, "Seat 4 must start with 5 cards")
 print("[PASS] 6/7 First-turn draw -1 and seat-4 initial hand +1 verified.")
 
--- 断言 7：阵亡换将、跨命刷新、压底借命、AOE 双死与第 5 杀判胜
+-- 断言 7：阵亡换将、跨命刷新（含 -noclear 技能标记清除与独立 GameStart 事件）、压底借命、AOE 双死与第 5 杀判胜
 local p3 = RoomInstance.players[3]
 p1.tag["tfj_reserve"] = { "gen_5", "gen_6" }
 p3.tag["tfj_reserve"] = { "gen_7", "gen_8" }
@@ -754,6 +759,30 @@ p1.tag["tfj_deputy_base_skills"] = tfj.extractDeputyBaseSkills("gen_3")
 RoomInstance:setTag("tfj_deaths_cool", 0)
 RoomInstance:setTag("tfj_pending_swaps_cool", 0)
 p1.skillUsedHistory["jianxiong"] = 1
+RoomInstance:setPlayerMark(p1, "_tfj_first_turn_draw-noclear", 1)
+RoomInstance:setPlayerMark(p1, "@fake_wake-noclear", 1)
+RoomInstance:setPlayerMark(p1, "_deputy_stack-noclear", 3)
+
+local gameStartCostVerified = false
+do
+  local jxSkel = Fk.skill_skels["jianxiong"]
+  if jxSkel and type(jxSkel.effects) == "table" then
+    local gsEff = TriggerSkill:new("#jianxiong_gs_test")
+    gsEff.event = fk.GameStart
+    gsEff.skeleton = jxSkel
+    gsEff.triggerable = function(self, ev)
+      assert(type(ev) == "table" and type(ev.setCostData) == "function",
+        "GameStart trigger must receive a clean event object with setCostData!")
+      return true
+    end
+    gsEff.doCost = function(self, ev)
+      ev:setCostData(self, "clean_gs_payload")
+      assert(ev:getCostData(self) == "clean_gs_payload", "GameStart cost_data roundtrip failed!")
+      gameStartCostVerified = true
+    end
+    table.insert(jxSkel.effects, gsEff)
+  end
+end
 
 local function killOne(victim, isOwnTurn)
   victim.dead = true
@@ -779,6 +808,11 @@ local pileBeforeSwap = #RoomInstance.draw_pile
 local w1, turn1 = killOne(p1, true)
 assert(w1 == "" and turn1.shutdown_called == false, "Own-turn death should NOT call turnEvent:shutdown() (align bloodybattle)!")
 assert(p1.general == "gen_5" and p1.dead == false and p1.skillUsedHistory["jianxiong"] == nil)
+assert(p1:getMark("@fake_wake-noclear") == 0 and p1:getMark("_deputy_stack-noclear") == 0,
+  "Skill -noclear marks MUST be cleared on swap!")
+assert(p1:getMark("_tfj_first_turn_draw-noclear") == 1,
+  "Mode internal _tfj_first_turn_draw-noclear mark MUST be preserved across swaps!")
+assert(gameStartCostVerified == true, "Swap must trigger GameStart skill with a clean isolated event instance!")
 assert(#p1.hand == 4, "Swapped general must draw 4 initial cards!")
 assert(#RoomInstance.draw_pile == pileBeforeSwap - 4,
   "draw_pile must shrink by 4 after swap draw! Expected " .. (pileBeforeSwap - 4) .. ", got " .. #RoomInstance.draw_pile)

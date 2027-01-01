@@ -1030,12 +1030,15 @@ if Fk and type(Fk.addMiniGame) == "function" then
 
       -- 检查所有在线真人是否都已选队并完成二次确认
       local allOnlineReady = true
+      local hasOnlineHuman = false
       for _, p in ipairs(room.players) do
         local isOnline = true
-        if p.serverplayer and type(p.serverplayer.getState) == "function" and fk and fk.Player_Online ~= nil then
-          isOnline = (p.serverplayer:getState() == fk.Player_Online)
+        local sp = p._splayer or p.serverplayer
+        if sp and type(sp.getState) == "function" and fk and fk.Player_Online ~= nil then
+          isOnline = (sp:getState() == fk.Player_Online)
         end
         if p.id > 0 and isOnline then
+          hasOnlineHuman = true
           local pk = tostring(p.id)
           local side = state.side_by_player[pk]
           if (side ~= "team_a" and side ~= "team_b") or not state.ready[pk] then
@@ -1044,7 +1047,7 @@ if Fk and type(Fk.addMiniGame) == "function" then
           end
         end
       end
-      if allOnlineReady then
+      if allOnlineReady and hasOnlineHuman then
         state.phase = "done"
       end
 

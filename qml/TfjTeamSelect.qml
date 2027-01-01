@@ -120,6 +120,7 @@ GraphicsBox {
           font.family: Config.libianName
           font.pixelSize: 22
           style: Text.Outline
+          styleColor: "#000000"
         }
       }
 
@@ -149,7 +150,7 @@ GraphicsBox {
               width: 42
               height: 42
               radius: 4
-              color: occupied ? accent : "#30363D"
+              color: (occupied && info.avatar !== "") ? accent : "#30363D"
 
               Avatar {
                 anchors.fill: parent

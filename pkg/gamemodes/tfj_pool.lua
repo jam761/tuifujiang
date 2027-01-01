@@ -6,6 +6,7 @@ local tfj_pool = {}
 tfj_pool.COMPAT_PACKAGES = {
   "king_bloodybattle",
   "bloodybattle_generals",
+  "bloodybattle_3v3_cards",
 }
 
 -- 推荐将池默认剔除名单（机制严重拖慢节奏或破坏 2v2 推副将对局体验的武将）

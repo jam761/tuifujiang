@@ -328,6 +328,14 @@ Fk.packages["bloodybattle_generals"] = {
   game_modes_whitelist = { "hx__3v3_mode" },
   generals = {},
 }
+Fk.packages["bloodybattle_3v3_cards"] = {
+  name = "bloodybattle_3v3_cards",
+  game_modes_whitelist = { "hx__3v3_mode" },
+  cards = {},
+}
+if type(Fk.game_mode_disabled["tuifujiang"]) == "table" then
+  table.insert(Fk.game_mode_disabled["tuifujiang"], "bloodybattle_3v3_cards")
+end
 
 -- 加载扩展并执行 postLoad
 local extList = dofile("init.lua")
@@ -336,15 +344,19 @@ local mode = ext.game_modes[1]
 local ruleSkill = ext.skill_skels[1]:createSkill()
 for _, fn in ipairs(postLoadFuncs) do fn() end
 
--- 断言 2：白名单自动解锁 & ui_settings 注册
+-- 断言 2：白名单自动解锁（含血战3v3卡牌包）& ui_settings 注册
 assert(table.contains(Fk.packages["king_bloodybattle"].game_modes_whitelist, "tuifujiang"),
   "king_bloodybattle whitelist must include tuifujiang after postLoad!")
 assert(table.contains(Fk.packages["bloodybattle_generals"].game_modes_whitelist, "tuifujiang"),
   "bloodybattle_generals whitelist must include tuifujiang after postLoad!")
+assert(table.contains(Fk.packages["bloodybattle_3v3_cards"].game_modes_whitelist, "tuifujiang"),
+  "bloodybattle_3v3_cards whitelist must include tuifujiang after postLoad!")
 assert(not table.contains(Fk.game_mode_disabled["tuifujiang"], "king_bloodybattle"),
   "king_bloodybattle must be removed from game_mode_disabled[tuifujiang]!")
 assert(not table.contains(Fk.game_mode_disabled["tuifujiang"], "bloodybattle_generals"),
   "bloodybattle_generals must be removed from game_mode_disabled[tuifujiang]!")
+assert(not table.contains(Fk.game_mode_disabled["tuifujiang"], "bloodybattle_3v3_cards"),
+  "bloodybattle_3v3_cards must be removed from game_mode_disabled[tuifujiang]!")
 assert(mode.ui_settings and #mode.ui_settings == 4,
   "ui_settings should expose 4 categorized groups!")
 local totalControls = 0
@@ -797,14 +809,14 @@ mgRoom.askToMiniGame = function(self, players, params)
   mgSpec.update_func(p1, { "leave" })
   assert(st.side_by_player["1"] == nil, "Unready player can leave team!")
   mgSpec.update_func(p1, { "join", "team_a" })
-  -- p4 加入队伍2，全员确认
+  -- p4 加入队伍2，模拟 p4 突然掉线（通过真实字段 p._splayer:getState() 返回非在线）
   mgSpec.update_func(p4, { "join", "team_b" })
+  p4._splayer = { getState = function() return 0 end }
   mgSpec.update_func(p1, { "ready" })
   mgSpec.update_func(p2, { "ready" })
+  assert(st.phase == "select", "Must stay in select phase while online human p3 is not ready!")
   mgSpec.update_func(p3, { "ready" })
-  assert(st.phase == "select", "Must stay in select phase until all online humans ready!")
-  mgSpec.update_func(p4, { "ready" })
-  assert(st.phase == "done", "Must transition to done once all online humans confirm!")
+  assert(st.phase == "done", "Must transition to done immediately when all ONLINE humans confirm (ignoring offline p4 via _splayer)!")
 end
 RoomInstance = mgRoom
 local logicMG = mode.logic():new(mgRoom)
